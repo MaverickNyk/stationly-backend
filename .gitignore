@@ -28,6 +28,9 @@ yarn-error.log*
 # record of the two COLLECTION_GROUP indexes the login path depends on.
 !firestore.indexes.json
 !firebase.json
+# National Rail station list: a hand-built NaPTAN + CRS + Wikidata join that the
+# seeder depends on and that nothing in the repo can regenerate.
+!src/data/nationalRail/*.json
 serviceAccountKey.json
 test-key.json
 *.pem
