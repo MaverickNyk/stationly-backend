@@ -49,6 +49,9 @@ import { UserDeviceService } from '../services/userDeviceService';
 import { DevicePushService } from '../services/devicePushService';
 import { LocalDbService } from '../services/localDbService';
 import { EmailService } from '../services/emailService';
+import { SupportReceiptService } from '../services/supportReceipt/supportReceiptService';
+import { paymentEntry, safePaidAt, railOf, stripeKindOf, googleKindOf, appleKindOf, PAYMENTS_COLLECTION, londonMonth as ledgerMonth } from '../services/supportPayments';
+import { buildReceipt, receiptNumber } from '../services/supportReceipt/receiptModel';
 import { LinePaletteService } from '../services/linePaletteService';
 import {
     AppReleaseService, ReleasePolicy, compareVersions, isVersionBelow, parseClientIdentity,
@@ -76,15 +79,15 @@ async function main(): Promise<void> {
     // machine that wrote a fake payment into staging's support_money_txns
     // (2026-11-26). Tests that need a reader or writer install their own and
     // restore these.
-    SupportMoneyStatsService.writer = async () => {};
     SupportMoneyStatsService.reader = async () => [];
     // The same for the website's donation record: the webhook tests drive the
     // web path end to end and used to write fake `web_donations` rows into
     // whatever project the local key points at. The anonymous-donation test
     // installs its own recorder and restores this one.
-    SupportMoneyService.recordWebDonation = async () => {};
-    // And no test sends a real thank-you email through Resend.
-    EmailService.sendSupportThankYouEmail = async () => true as any;
+    SupportMoneyService.recordWebDonation = async () => ({ isNew: true });
+    // And no test sends a real receipt through Resend or claims one in Firestore.
+    // Tests that check a receipt was asked for spy on SupportReceiptService.request.
+    SupportReceiptService.enabled = false;
 
     let passed = 0;
     const failures: Array<{ name: string; err: unknown }> = [];
@@ -1322,14 +1325,15 @@ test('support reach: the running costs line serves this month from the cached to
     const now = Date.parse('2026-12-10T12:00:00Z');
     const savedReader = SupportMoneyStatsService.reader;
     SupportMoneyStatsService.resetForTest();
-    SupportMoneyStatsService.reader = async (month) => {
-        assert.strictEqual(month, '2026-12');
+    SupportMoneyStatsService.reader = async (months) => {
+        assert.deepStrictEqual(months, ['2026-12']);
         return [
-            { amountMinor: 800, currency: 'GBP' },
-            { amountMinor: 400, currency: 'gbp' },
-            { amountMinor: 999, currency: 'USD' },   // not summed into a £ figure
-            { amountMinor: 'x', currency: 'GBP' },   // malformed row ignored
-        ];
+            { txnId: 'a', month: '2026-12', amountMinor: 800, currency: 'GBP' },
+            { txnId: 'b', month: '2026-12', amountMinor: 400, currency: 'gbp' },
+            { txnId: 'c', month: '2026-12', amountMinor: 999, currency: 'USD' },   // not summed into a £ figure
+            { txnId: 'd', month: '2026-12', amountMinor: 'x', currency: 'GBP' },   // malformed row ignored
+            { txnId: 'e', month: '2026-11', amountMinor: 500, currency: 'GBP' },   // another month ignored
+        ] as any;
     };
     try {
         await SupportMoneyStatsService.refresh(now);
@@ -1354,59 +1358,55 @@ test('support reach: the running costs line serves this month from the cached to
     }
 });
 
-test('support reach: a payment marks the month stale, keyed by its transaction id', async () => {
-    const now = Date.parse('2026-12-10T12:00:00Z');
+test('support reach: a new payment marks the month stale; the next read re-sums', async () => {
+    // The real clock: the cache stamps it, so a fake date would always read stale.
+    const now = Date.now();
+    const month = ledgerMonth(now);
     const savedReader = SupportMoneyStatsService.reader;
-    const savedWriter = SupportMoneyStatsService.writer;
-    const rows: any[] = [];
+    let rows: any[] = [];
     SupportMoneyStatsService.resetForTest();
-    SupportMoneyStatsService.reader = async () => [];
-    SupportMoneyStatsService.writer = async (row) => { rows.push(row); };
+    SupportMoneyStatsService.reader = async () => rows;
     try {
         await SupportMoneyStatsService.refresh(now);
-        await SupportMoneyStatsService.recordTxn({ txnId: 'google_GPA.1', amountMinor: 800, currency: 'gbp', atMs: now });
-        await SupportMoneyStatsService.recordTxn({ txnId: 'cs_live_x', amountMinor: 1200, currency: 'GBP', atMs: now, web: true });
-        assert.deepStrictEqual(rows.map(r => [r.txnId, r.month, r.source, r.currency]), [
-            ['google_GPA.1', '2026-12', 'google', 'GBP'],
-            ['cs_live_x', '2026-12', 'web', 'GBP'],
-        ]);
-        // Marked stale, not bumped: the next read re-sums from the rows.
-        assert.strictEqual(SupportMoneyStatsService.current(now)?.raisedMinor, 0, 'stale figure until re-summed');
-        await SupportMoneyStatsService.refresh(now); // the one that stale read started
-        SupportMoneyStatsService.reader = async () => rows;
+        assert.strictEqual(SupportMoneyStatsService.current(now)?.raisedMinor, 0);
+        rows = [{ txnId: 'google_GPA.1', month, amountMinor: 800, currency: 'GBP' }];
+        assert.strictEqual(SupportMoneyStatsService.current(now)?.raisedMinor, 0, 'fresh cache: not re-read yet');
+        SupportMoneyStatsService.markStale();
+        SupportMoneyStatsService.current(now); // starts the re-sum
         await SupportMoneyStatsService.refresh(now);
-        assert.strictEqual(SupportMoneyStatsService.current(now)?.raisedMinor, 2000);
+        assert.strictEqual(SupportMoneyStatsService.current(now)?.raisedMinor, 800);
     } finally {
         SupportMoneyStatsService.reader = savedReader;
-        SupportMoneyStatsService.writer = savedWriter;
         SupportMoneyStatsService.resetForTest();
     }
 });
 
-test('support reach: a failed monthly row never fails the payment path', async () => {
-    const savedWriter = SupportMoneyStatsService.writer;
-    const savedWarn = console.warn;
-    SupportMoneyStatsService.writer = async () => { throw new Error('firestore down'); };
-    console.warn = () => {};
-    try {
-        await SupportMoneyStatsService.recordTxn({ txnId: 'apple_1', amountMinor: 400, currency: 'GBP', atMs: Date.now() });
-    } finally {
-        SupportMoneyStatsService.writer = savedWriter;
-        console.warn = savedWarn;
-    }
+test('support reach: only PAID ledger entries count; legacy rows fill gaps and are never counted twice', async () => {
+    const { monthRows } = await import('../services/supportMoneyStatsService');
+    const ledger = [
+        { txnId: 'cs_live_a', rail: 'stripe', kind: 'paid', linkedToAccount: false, month: '2026-12', paidAtMs: 1, amountMinor: 800, currency: 'GBP' },
+        { txnId: 'cs_live_b', rail: 'stripe', kind: 'paid', linkedToAccount: true, month: '2026-12', paidAtMs: 2, amountMinor: 400, currency: 'GBP' },
+        { txnId: 'google_GPA.T', rail: 'google', kind: 'test', month: '2026-12', amountMinor: 800, currency: 'GBP' },
+        { txnId: 'google_GPA.P', rail: 'google', kind: 'promo', month: '2026-12', amountMinor: 800, currency: 'GBP' },
+        { txnId: 'google_GPA.P2', rail: 'google', kind: 'promo', month: '2026-12', amountMinor: 800, currency: 'GBP' },
+        { txnId: 'apple_K', rail: 'apple', kind: 'unknown', month: '2026-12', amountMinor: 400, currency: 'GBP' },
+    ];
+    const legacy = [
+        { txnId: 'cs_live_a', month: '2026-12', amountMinor: 800, currency: 'GBP', source: 'web' },   // already in the ledger
+        { txnId: 'apple_OLD', month: '2026-12', amountMinor: 400, currency: 'GBP', source: 'apple' }, // not yet backfilled
+        { txnId: 'google_GPA.P', month: '2026-12', amountMinor: 800, currency: 'GBP', source: 'google' }, // the old code counted a promo
+        { txnId: 'cs_live_late', month: '2026-12', amountMinor: 500, currency: 'GBP', source: 'web' }, // booked in November
+    ];
+    const rows = monthRows(ledger, legacy, new Set(['cs_live_late']));
+    assert.deepStrictEqual(rows.map(r => [r.txnId, r.source]).sort(), [['apple_OLD', 'apple'], ['cs_live_a', 'web'], ['cs_live_b', 'stripe']]);
+    assert.strictEqual(rows.reduce((t, r) => t + r.amountMinor, 0), 1600, 'the promo is not counted via its old row, the late one not counted twice');
 });
 
-test('support reach: a forged purchase date cannot crash the worker', async () => {
-    const savedWriter = SupportMoneyStatsService.writer;
-    const rows: any[] = [];
-    SupportMoneyStatsService.writer = async (row) => { rows.push(row); };
-    try {
-        // 1e16 is past what Date can hold; londonMonth would throw on it.
-        await SupportMoneyStatsService.recordTxn({ txnId: 'apple_x', amountMinor: 400, currency: 'GBP', atMs: 1e16 });
-        await SupportMoneyStatsService.recordTxn({ txnId: 'apple_y', amountMinor: 400, currency: 'GBP', atMs: NaN });
-        assert.strictEqual(rows.length, 2, 'filed under now instead');
-    } finally {
-        SupportMoneyStatsService.writer = savedWriter;
+test('support reach: a forged purchase date cannot crash anything: it is filed under now', () => {
+    for (const bad of [1e16, NaN, -1]) {
+        const e = entry({ paidAtMs: bad });
+        assert.match(e.month, /^\d{4}-\d{2}$/);
+        assert.strictEqual(e.paidAtMs, PAID_AT + 1000);
     }
 });
 
@@ -1415,12 +1415,12 @@ test('support reach: the line is hidden until the month has been summed, and the
     const savedReader = SupportMoneyStatsService.reader;
     SupportMoneyStatsService.resetForTest();
     let resolveRead: (v: any[]) => void = () => {};
-    SupportMoneyStatsService.reader = () => new Promise(r => { resolveRead = r; });
+    SupportMoneyStatsService.reader = () => new Promise(r => { resolveRead = r as any; });
     try {
         await withEnvVars({ SUPPORT_MONEY_MONTHLY_COST_MINOR: '6000', SUPPORT_MONEY_SHOW_RAISED_FROM_MINOR: undefined }, async () => {
             assert.strictEqual(SupportMoneyConfigService.progressKeys(now)['support_money.progress.show'], 'false',
                 'just restarted: not a zero the app would cache');
-            resolveRead([{ amountMinor: 5900, currency: 'GBP' }]);
+            resolveRead([{ txnId: 'a', month: '2026-12', amountMinor: 5900, currency: 'GBP' }]);
             await SupportMoneyStatsService.refresh(now);
             const keys = SupportMoneyConfigService.progressKeys(now);
             assert.strictEqual(keys['support_money.progress.show'], 'true');
@@ -1436,22 +1436,19 @@ test('support reach: the line is hidden until the month has been summed, and the
     }
 });
 
-test('support reach: test purchases are recorded on the account but kept out of the monthly total', async () => {
-    const now = 3_000_000_000_000;
-    const savedWriter = SupportMoneyStatsService.writer;
-    const rows: any[] = [];
-    await withSupportMoneyUserDoc({ stateRev: 1 }, async () => {
-        SupportMoneyStatsService.writer = async (row) => { rows.push(row); };
-        try {
-            const r = await UserService.recordSupportMoney({ uid: 'u', txnId: 'google_GPA.T', amountMinor: 800, nowMs: now, countInTotal: false });
-            assert.strictEqual(r.recorded, true, 'the ledger row is still written');
-            await UserService.recordSupportMoney({ uid: 'u', txnId: 'google_GPA.R', amountMinor: 800, nowMs: now });
-            await new Promise(r => setImmediate(r));
-            assert.deepStrictEqual(rows.map(x => x.txnId), ['google_GPA.R']);
-        } finally {
-            SupportMoneyStatsService.writer = savedWriter;
-        }
-    });
+test('support reach: only a paid payment marks the total stale; a test purchase is booked but not counted', async () => {
+    const saved = SupportMoneyStatsService.markStale;
+    let stale = 0;
+    SupportMoneyStatsService.markStale = () => { stale++; };
+    try {
+        await withSupportMoneyUserDoc({ stateRev: 1 }, async () => {
+            const r = await UserService.recordSupportMoney({ uid: 'u', txnId: 'google_GPA.T', amountMinor: 800, nowMs: PAID_AT, payment: entry({ txnId: 'google_GPA.T', rail: 'google', kind: 'test' }) });
+            assert.strictEqual(r.recorded, true, 'the account row is still written');
+            assert.strictEqual(stale, 0);
+            await UserService.recordSupportMoney({ uid: 'u', txnId: 'google_GPA.R', amountMinor: 800, nowMs: PAID_AT, payment: entry({ txnId: 'google_GPA.R', rail: 'google', kind: 'paid' }) });
+            assert.strictEqual(stale, 1);
+        });
+    } finally { SupportMoneyStatsService.markStale = saved; }
 });
 
 test('support reach: months are London months, and sources come from the ledger id', () => {
@@ -1998,40 +1995,203 @@ test('support service: a missing client_reference_id is unattributed, not credit
     });
 });
 
-test('support service: anonymous web donation captures email and sends thank you', async () => {
-    const webDonationsSaved: any[] = [];
-    const savedRecord = SupportMoneyService.recordWebDonation;
-    SupportMoneyService.recordWebDonation = async (d) => { webDonationsSaved.push(d); };
+/** Capture receipt requests instead of sending them. */
+async function withReceiptSpy(body: (issued: any[]) => Promise<void>): Promise<void> {
+    const saved = SupportReceiptService.request;
+    const issued: any[] = [];
+    SupportReceiptService.request = async (input: any) => { issued.push(input); };
+    try { await body(issued); } finally { SupportReceiptService.request = saved; }
+}
 
-    const emailsSent: any[] = [];
-    const savedEmail = EmailService.sendSupportThankYouEmail;
-    EmailService.sendSupportThankYouEmail = async (email, name, amountMinor, currency, txnId) => {
-        emailsSent.push({ email, name, amountMinor, currency, txnId });
-    };
-
-    try {
-        await withStripeEventLedger(async () => {
-            const ev = checkoutEvent({
-                client_reference_id: undefined,
-                customer_details: { email: 'donor@example.com', name: 'Kind Supporter' },
-                amount_total: 800,
-                currency: 'gbp',
-            });
-            const out = await SupportMoneyService.processStripeEvent(ev);
-            assert.strictEqual(out.status, 'unattributed');
-            assert.strictEqual(webDonationsSaved.length, 1);
-            assert.strictEqual(webDonationsSaved[0].email, 'donor@example.com');
-            assert.strictEqual(webDonationsSaved[0].name, 'Kind Supporter');
-            assert.strictEqual(webDonationsSaved[0].amountMinor, 800);
-            assert.strictEqual(webDonationsSaved[0].currency, 'GBP');
-            assert.strictEqual(emailsSent.length, 1);
-            assert.strictEqual(emailsSent[0].email, 'donor@example.com');
-            assert.strictEqual(emailsSent[0].amountMinor, 800);
-        });
-    } finally {
-        SupportMoneyService.recordWebDonation = savedRecord;
-        EmailService.sendSupportThankYouEmail = savedEmail;
+/**
+ * Run [body] with the REAL receipt service switched on and broken underneath:
+ * the start time cannot be loaded and no claim can be written (a Firestore
+ * outage, a bad `support_meta` document). Errors it logs are collected.
+ */
+async function withBrokenReceipts(body: (logged: string[]) => Promise<void>): Promise<void> {
+    const anyR = SupportReceiptService as any;
+    const saved = { enabled: anyR.enabled, since: anyR.sinceLoader, store: anyR.store, error: console.error };
+    const logged: string[] = [];
+    anyR.enabled = true;
+    anyR.sinceLoader = async () => { throw new Error('support_meta unreadable'); };
+    anyR.store = { claim: async () => { throw new Error('claim write failed'); } };
+    SupportReceiptService.resetForTest();
+    console.error = (...a: any[]) => { logged.push(a.map(String).join(' ')); };
+    try { await body(logged); } finally {
+        console.error = saved.error;
+        anyR.enabled = saved.enabled; anyR.sinceLoader = saved.since; anyR.store = saved.store;
+        SupportReceiptService.resetForTest();
     }
+}
+
+/** Swap the web_donations writer. A boolean result means { isNew: b }. */
+async function withWebDonations(impl: (d: any) => Promise<boolean | { isNew: boolean; onAccount?: boolean }>, body: (saved: any[]) => Promise<void>): Promise<void> {
+    const savedFn = SupportMoneyService.recordWebDonation;
+    const saved: any[] = [];
+    SupportMoneyService.recordWebDonation = async (d) => {
+        saved.push(d);
+        const r = await impl(d);
+        return typeof r === 'boolean' ? { isNew: r } : r;
+    };
+    try { await body(saved); } finally { SupportMoneyService.recordWebDonation = savedFn; }
+}
+
+test('support service: a website payment is saved and sent one receipt', async () => {
+    await withStripeEventLedger(async seen => {
+        await withWebDonations(async () => true, async saved => {
+            await withReceiptSpy(async issued => {
+                const ev = checkoutEvent({
+                    client_reference_id: 'web',
+                    customer_details: { email: 'Donor@Example.com ', name: 'Kind Supporter' },
+                    amount_total: 800, currency: 'gbp', payment_intent: 'pi_123',
+                });
+                (ev as any).created = 1_790_000_000;
+                const out = await SupportMoneyService.processStripeEvent(ev);
+                assert.strictEqual(out.status, 'web');
+                assert.strictEqual(saved.length, 1);
+                assert.strictEqual(saved[0].email, 'donor@example.com');
+                assert.strictEqual(saved[0].amountMinor, 800);
+                assert.ok(seen.has(ev.id));
+                assert.strictEqual(issued.length, 1);
+                const r = issued[0];
+                assert.strictEqual(r.rail, 'stripe');
+                assert.strictEqual(r.email, 'donor@example.com');
+                assert.strictEqual(r.name, 'Kind Supporter');
+                assert.strictEqual(r.uid, null);
+                assert.strictEqual(r.linkedToAccount, false);
+                assert.strictEqual(r.storeRef, 'pi_123');
+                assert.strictEqual(r.paidAtMs, 1_790_000_000_000, 'the time Stripe took the payment');
+                assert.strictEqual(r.test, true, 'livemode:false is a test payment');
+            });
+        });
+    });
+});
+
+test('support service: a website payment redelivered asks for its receipt again (the claim stops a second email)', async () => {
+    // Asking again is what heals a first delivery whose claim failed: that
+    // delivery answered 500, and this redelivery finds the payment saved.
+    await withStripeEventLedger(async seen => {
+        await withWebDonations(async () => ({ isNew: false }), async () => {
+            await withReceiptSpy(async issued => {
+                const ev = checkoutEvent({ client_reference_id: 'web', customer_details: { email: 'd@example.com' } });
+                const out = await SupportMoneyService.processStripeEvent(ev);
+                assert.strictEqual(out.status, 'web');
+                assert.strictEqual((out as any).duplicate, true);
+                assert.strictEqual(issued.length, 1);
+                assert.strictEqual(issued[0].txnId, 'cs_test_1');
+                assert.ok(seen.has(ev.id));
+            });
+        });
+    });
+});
+
+test('support service: a broken receipt system NEVER fails the webhook: the payment is recorded, the event marked', async () => {
+    await withStripeEventLedger(async seen => {
+        await withBrokenReceipts(async logged => {
+            await withWebDonations(async () => true, async saved => {
+                const ev = checkoutEvent({ client_reference_id: 'web', customer_details: { email: 'd@example.com' } });
+                const out = await SupportMoneyService.processStripeEvent(ev);
+                assert.strictEqual(out.status, 'web', 'Stripe gets its 200');
+                assert.strictEqual(saved.length, 1);
+                assert.ok(seen.has(ev.id), 'marked: Stripe is not made to retry for a receipt');
+            });
+            await withRecordSupportMoneySpy(async () => ({ recorded: true, count: 1, contact: { email: 'a@example.com', displayName: null } } as any), async () => {
+                const ev = checkoutEvent();
+                assert.strictEqual((await SupportMoneyService.processStripeEvent(ev)).status, 'recorded');
+                assert.ok(seen.has(ev.id));
+            });
+            assert.ok(logged.some(l => /the hourly reconcile will pick it up/.test(l)), 'logged as a receipt problem');
+            assert.ok(!logged.some(l => /recording failed/.test(l)), 'never as a failed payment');
+        });
+    });
+});
+
+test('support service: a website payment that fails to save makes Stripe retry, unmarked', async () => {
+    await withStripeEventLedger(async seen => {
+        await withWebDonations(async () => { throw new Error('firestore down'); }, async () => {
+            await withReceiptSpy(async issued => {
+                const ev = checkoutEvent({ client_reference_id: 'web', customer_details: { email: 'd@example.com' } });
+                await assert.rejects(() => SupportMoneyService.processStripeEvent(ev), /firestore down/);
+                assert.ok(!seen.has(ev.id), 'not marked: the redelivery must save it');
+                assert.strictEqual(issued.length, 0, 'no receipt for a payment we have not saved');
+            });
+        });
+    });
+});
+
+test('support service: an account payment sends a linked receipt, falling back to the account email', async () => {
+    await withStripeEventLedger(async () => {
+        await withRecordSupportMoneySpy(
+            async () => ({ recorded: true, count: 1, contact: { email: 'alice@example.com', displayName: 'Alice Smith' } } as any),
+            async () => {
+                await withReceiptSpy(async issued => {
+                    await SupportMoneyService.processStripeEvent(checkoutEvent());
+                    assert.strictEqual(issued.length, 1);
+                    assert.strictEqual(issued[0].email, 'alice@example.com');
+                    assert.strictEqual(issued[0].name, 'Alice Smith');
+                    assert.strictEqual(issued[0].uid, 'uid-alice');
+                    assert.strictEqual(issued[0].linkedToAccount, true);
+                    await SupportMoneyService.processStripeEvent(checkoutEvent({ customer_details: { email: 'card@example.com', name: 'A S' } }));
+                    assert.strictEqual(issued[1].email, 'card@example.com', 'the address typed at checkout wins');
+                });
+            },
+        );
+    });
+});
+
+test('support service: a duplicate account payment asks again and is still a duplicate', async () => {
+    await withStripeEventLedger(async seen => {
+        await withRecordSupportMoneySpy(
+            async () => ({ recorded: false, reason: 'duplicate_txn', count: 1, contact: { email: 'a@example.com', displayName: null } } as any),
+            async () => {
+                await withReceiptSpy(async issued => {
+                    const ev = checkoutEvent({ customer_details: { email: 'a@example.com' } });
+                    const out = await SupportMoneyService.processStripeEvent(ev);
+                    assert.strictEqual(out.status, 'duplicate');
+                    assert.strictEqual(issued.length, 1, 'the claim decides; a second email is not sent there');
+                    assert.ok(seen.has(ev.id));
+                });
+            },
+        );
+    });
+});
+
+test('support service: a payment for a deleted account is kept as a website payment with an unlinked receipt', async () => {
+    await withStripeEventLedger(async seen => {
+        await withRecordSupportMoneySpy(
+            async () => ({ recorded: false, reason: 'missing_account', count: 0 }),
+            async () => {
+                await withWebDonations(async () => true, async saved => {
+                    await withReceiptSpy(async issued => {
+                        const ev = checkoutEvent({ customer_details: { email: 'gone@example.com' } });
+                        const out = await SupportMoneyService.processStripeEvent(ev);
+                        assert.strictEqual(out.status, 'unattributed');
+                        assert.strictEqual(saved.length, 1);
+                        assert.ok(seen.has(ev.id));
+                        assert.strictEqual(issued.length, 1);
+                        assert.strictEqual(issued[0].linkedToAccount, false, 'no badge to promise');
+                    });
+                });
+            },
+        );
+    });
+});
+
+test('support service: the unattributed log masks the payer email', async () => {
+    await withStripeEventLedger(async () => {
+        const logged: string[] = [];
+        const orig = console.error;
+        console.error = (...a: any[]) => { logged.push(a.join(' ')); };
+        try {
+            await SupportMoneyService.processStripeEvent(checkoutEvent({
+                client_reference_id: undefined, customer_details: { email: 'private.person@example.com' },
+            }));
+        } finally { console.error = orig; }
+        const line = logged.find(l => l.includes('UNATTRIBUTED')) ?? '';
+        assert.ok(line, 'still logged loudly');
+        assert.ok(!line.includes('private.person@'), 'the address is masked');
+        assert.ok(line.includes('p***@example.com'));
+    });
 });
 
 test('support service: an unpaid completed session is ignored', async () => {
@@ -2111,8 +2271,6 @@ async function withSupportMoneyUserDoc(
 
     anyUS.collection = { doc: () => ({}) };
     anyUS.afterContentWrite = () => { afterCalls++; };
-    const savedStatsWriter = SupportMoneyStatsService.writer;
-    SupportMoneyStatsService.writer = async () => {};
     anyDb.runTransaction = async (fn: (tx: unknown) => Promise<unknown>) => {
         return fn({
             get: async () => ({ exists: stored !== null, data: () => stored ?? undefined }),
@@ -2126,7 +2284,6 @@ async function withSupportMoneyUserDoc(
         anyDb.runTransaction = savedTx;
         anyUS.collection = savedCollection;
         anyUS.afterContentWrite = savedAfter;
-        SupportMoneyStatsService.writer = savedStatsWriter;
     }
 }
 
@@ -2260,6 +2417,210 @@ test('recordSupportMoney: a garbage stored field is replaced rather than crashin
             assert.strictEqual(rows[0].txnId, 'cs_new');
         },
     );
+});
+
+// ─── SUPPORT PAYMENTS: the accounting ledger ────────────────────────────────
+
+// Captured before main() replaces it with a no-op for the other tests.
+const realRecordWebDonation = SupportMoneyService.recordWebDonation.bind(SupportMoneyService);
+
+/**
+ * A fake Firestore transaction over named documents (`users/u`,
+ * `support_payments/x`, `web_donations/x`), recording every write.
+ */
+async function withFakeTx(
+    docs: Record<string, any>,
+    body: (writes: Array<{ op: 'set' | 'update'; path: string; data: any }>) => Promise<void>,
+    opts: { failCommit?: boolean } = {},
+): Promise<void> {
+    const anyDb = db as any;
+    const anyUS = UserService as any;
+    const saved = { tx: anyDb.runTransaction, collection: anyUS.collection, after: anyUS.afterContentWrite, stale: SupportMoneyStatsService.markStale };
+    const writes: Array<{ op: 'set' | 'update'; path: string; data: any }> = [];
+    const pathOf = (ref: any) => ref?.path ?? ref?._fakePath;
+    anyUS.collection = { doc: (id: string) => ({ _fakePath: `users/${id}` }) };
+    anyUS.afterContentWrite = () => {};
+    SupportMoneyStatsService.markStale = () => {};
+    anyDb.runTransaction = async (fn: (tx: unknown) => Promise<unknown>) => {
+        const pending: typeof writes = [];
+        const out = await fn({
+            get: async (ref: any) => { const d = docs[pathOf(ref)]; return { exists: d !== undefined, data: () => d }; },
+            set: (ref: any, data: any) => { pending.push({ op: 'set', path: pathOf(ref), data }); },
+            update: (ref: any, data: any) => { pending.push({ op: 'update', path: pathOf(ref), data }); },
+        });
+        if (opts.failCommit) throw new Error('commit failed');
+        writes.push(...pending); // all or nothing, like a commit
+        return out;
+    };
+    try { await body(writes); } finally {
+        anyDb.runTransaction = saved.tx;
+        anyUS.collection = saved.collection;
+        anyUS.afterContentWrite = saved.after;
+        SupportMoneyStatsService.markStale = saved.stale;
+    }
+}
+
+const PAID_AT = Date.UTC(2026, 10, 28, 14, 5);
+const entry = (over: Record<string, unknown> = {}) => paymentEntry({
+    txnId: 'cs_live_x', rail: 'stripe', kind: 'paid', uid: 'u', linkedToAccount: true, amountMinor: 800, currency: 'gbp',
+    chargedMinor: 800, chargedCurrency: 'gbp', storeRef: 'pi_1', paidAtMs: PAID_AT, ...over,
+} as any, PAID_AT + 1000);
+
+test('payments ledger: an entry is complete, normalised, and carries the receipt number the receipt will print', () => {
+    const e = entry();
+    assert.strictEqual(e.currency, 'GBP');
+    assert.strictEqual(e.chargedCurrency, 'GBP');
+    assert.strictEqual(e.receiptNumber, receiptNumber('cs_live_x', PAID_AT));
+    assert.strictEqual(e.recordedAtMs, PAID_AT + 1000);
+    assert.strictEqual(e.schema, 1);
+    assert.ok(e.environment === 'production' || e.environment === 'staging');
+    for (const k of ['txnId', 'rail', 'kind', 'uid', 'linkedToAccount', 'amountMinor', 'currency', 'chargedMinor', 'chargedCurrency',
+        'storeRef', 'productId', 'regionCode', 'storeEnvironment', 'paidAtMs', 'receiptNumber', 'environment', 'note', 'recordedAtMs', 'schema']) {
+        assert.ok(k in e, `has ${k}`);
+        assert.notStrictEqual((e as any)[k], undefined, `${k} is never undefined (Firestore rejects undefined)`);
+    }
+    assert.ok(!('email' in e) && !('name' in e), 'no contact details: the ledger outlives accounts');
+    const odd = entry({ amountMinor: -3, currency: 'pounds', paidAtMs: NaN, chargedMinor: null, chargedCurrency: undefined });
+    assert.strictEqual(odd.amountMinor, 0);
+    assert.strictEqual(odd.currency, 'GBP');
+    assert.strictEqual(odd.paidAtMs, PAID_AT + 1000, 'a broken time falls back to now');
+    assert.strictEqual(odd.chargedMinor, null);
+    assert.strictEqual(odd.chargedCurrency, null);
+    assert.strictEqual(safePaidAt('1700000000000', 1), 1700000000000);
+    assert.strictEqual(safePaidAt(1e20, 7), 7);
+});
+
+test('payments ledger: kinds per rail', () => {
+    assert.deepStrictEqual([undefined, null, 0, 1, 2].map(t => googleKindOf(t as any)), ['paid', 'paid', 'test', 'promo', 'promo']);
+    assert.strictEqual(appleKindOf('Production'), 'paid');
+    assert.strictEqual(appleKindOf('Sandbox'), 'test');
+    assert.strictEqual(appleKindOf('Xcode'), 'test');
+    assert.strictEqual(stripeKindOf('cs_test_a'), 'test');
+    assert.strictEqual(stripeKindOf('cs_live_a'), 'paid');
+    assert.strictEqual(stripeKindOf('evt_a'), 'unknown');
+    assert.deepStrictEqual(['apple_1', 'google_GPA.1', 'cs_live_1'].map(railOf), ['apple', 'google', 'stripe']);
+});
+
+test('payments ledger: written in the same transaction as a new account payment', async () => {
+    await withFakeTx({ 'users/u': { stateRev: 1 } }, async writes => {
+        const e = entry();
+        const r = await UserService.recordSupportMoney({ uid: 'u', txnId: 'cs_live_x', amountMinor: 800, currency: 'GBP', nowMs: PAID_AT, payment: e });
+        assert.strictEqual(r.recorded, true);
+        assert.deepStrictEqual(writes.map(w => `${w.op} ${w.path}`), [`set ${PAYMENTS_COLLECTION}/cs_live_x`, 'update users/u']);
+        assert.deepStrictEqual(writes[0].data, e);
+    });
+});
+
+test('payments ledger: nothing is written when the account write would not happen (failed commit, missing account)', async () => {
+    await withFakeTx({ 'users/u': { stateRev: 1 } }, async writes => {
+        await assert.rejects(() => UserService.recordSupportMoney({ uid: 'u', txnId: 'cs_live_x', amountMinor: 800, nowMs: PAID_AT, payment: entry() }), /commit failed/);
+        assert.strictEqual(writes.length, 0, 'the entry and the payment commit together or not at all');
+    }, { failCommit: true });
+    await withFakeTx({}, async writes => {
+        const r = await UserService.recordSupportMoney({ uid: 'gone', txnId: 'cs_live_x', amountMinor: 800, nowMs: PAID_AT, payment: entry() });
+        assert.strictEqual(r.reason, 'missing_account');
+        assert.strictEqual(writes.length, 0, 'the caller records it as a website payment instead');
+    });
+});
+
+test('payments ledger: a duplicate heals a missing entry and never changes an existing one', async () => {
+    const user = { supportMoney: [{ txnId: 'cs_live_x', atMs: PAID_AT, amountMinor: 800, currency: 'GBP' }] };
+    await withFakeTx({ 'users/u': user }, async writes => {
+        const r = await UserService.recordSupportMoney({ uid: 'u', txnId: 'cs_live_x', amountMinor: 800, nowMs: PAID_AT, payment: entry() });
+        assert.strictEqual(r.reason, 'duplicate_txn');
+        assert.deepStrictEqual(writes.map(w => `${w.op} ${w.path}`), [`set ${PAYMENTS_COLLECTION}/cs_live_x`], 'healed, account untouched');
+    });
+    await withFakeTx({ 'users/u': user, [`${PAYMENTS_COLLECTION}/cs_live_x`]: { kind: 'paid' } }, async writes => {
+        await UserService.recordSupportMoney({ uid: 'u', txnId: 'cs_live_x', amountMinor: 800, nowMs: PAID_AT, payment: entry({ kind: 'test' }) });
+        assert.strictEqual(writes.length, 0, 'an existing entry is never overwritten');
+    });
+});
+
+test('payments ledger: a website payment and its entry are one transaction; a redelivery only heals', async () => {
+    const e = entry({ uid: null, linkedToAccount: false });
+    let stale = 0;
+    await withFakeTx({}, async writes => {
+        SupportMoneyStatsService.markStale = () => { stale++; };
+        const r = await realRecordWebDonation({ txnId: 'cs_live_x', eventId: 'evt_1', email: 'a@example.com', name: null,
+            amountMinor: 800, currency: 'GBP', paidAtMs: PAID_AT, paymentIntent: 'pi_1', payment: e });
+        assert.deepStrictEqual(r, { isNew: true });
+        assert.deepStrictEqual(writes.map(w => `${w.op} ${w.path}`), [`set ${PAYMENTS_COLLECTION}/cs_live_x`, 'set web_donations/cs_live_x']);
+        assert.strictEqual(writes[1].data.paidAtMs, PAID_AT);
+        assert.strictEqual(writes[1].data.paymentIntent, 'pi_1');
+        assert.ok(!('payment' in writes[1].data), 'the entry is not copied into web_donations');
+        assert.strictEqual(stale, 1, 'a paid payment: the monthly total re-sums');
+        assert.strictEqual(writes[0].data.month, londonMonth(PAID_AT), 'filed under the month Stripe took it');
+    });
+    await withFakeTx({ 'web_donations/cs_live_x': { amountMinor: 800 } }, async writes => {
+        const r = await realRecordWebDonation({ txnId: 'cs_live_x', eventId: 'evt_2', email: null, name: null, amountMinor: 800, currency: 'GBP', payment: e });
+        assert.deepStrictEqual(r, { isNew: false, onAccount: false });
+        assert.deepStrictEqual(writes.map(w => `${w.op} ${w.path}`), [`set ${PAYMENTS_COLLECTION}/cs_live_x`], 'only the missing entry');
+    });
+    await withFakeTx({}, async () => {
+        await assert.rejects(() => realRecordWebDonation({ txnId: 'cs_live_y', eventId: 'e', email: null, name: null, amountMinor: 1, currency: 'GBP', payment: e }), /commit failed/);
+    }, { failCommit: true });
+    // An earlier delivery booked it to an account, since deleted: not a second, website, payment.
+    await withFakeTx({ [`${PAYMENTS_COLLECTION}/cs_live_z`]: { kind: 'paid', uid: 'gone', linkedToAccount: true } }, async writes => {
+        const r = await realRecordWebDonation({ txnId: 'cs_live_z', eventId: 'e', email: null, name: null, amountMinor: 800, currency: 'GBP', payment: entry({ txnId: 'cs_live_z', uid: null, linkedToAccount: false }) });
+        assert.deepStrictEqual(r, { isNew: false, onAccount: true });
+        assert.strictEqual(writes.length, 0, 'no web_donations record, no change to the entry');
+    });
+});
+
+test('payments ledger: a test-mode website payment is booked but does not touch the monthly total', async () => {
+    let stale = 0;
+    await withFakeTx({}, async () => {
+        SupportMoneyStatsService.markStale = () => { stale++; };
+        await realRecordWebDonation({ txnId: 'cs_test_x', eventId: 'e', email: null, name: null, amountMinor: 800, currency: 'GBP',
+            payment: entry({ txnId: 'cs_test_x', kind: 'test', uid: null }) });
+        assert.strictEqual(stale, 0);
+    });
+});
+
+test('payments ledger: the Stripe webhook hands over a full entry whose receipt number matches the receipt', async () => {
+    await withStripeEventLedger(async () => {
+        // Website.
+        await withWebDonations(async () => true, async saved => {
+            await withReceiptSpy(async issued => {
+                const ev: any = checkoutEvent({ client_reference_id: 'web', customer_details: { email: 'd@example.com' }, payment_intent: 'pi_9' });
+                ev.created = 1_790_000_000;
+                await SupportMoneyService.processStripeEvent(ev);
+                const p = saved[0].payment;
+                assert.strictEqual(p.rail, 'stripe');
+                assert.strictEqual(p.kind, 'test', 'livemode:false');
+                assert.strictEqual(p.uid, null);
+                assert.strictEqual(p.storeRef, 'pi_9');
+                assert.strictEqual(p.paidAtMs, 1_790_000_000_000);
+                assert.strictEqual(saved[0].paidAtMs, 1_790_000_000_000);
+                assert.strictEqual(p.receiptNumber, buildReceipt(issued[0]).number, 'ledger and receipt agree');
+            });
+        });
+        // Account.
+        await withRecordSupportMoneySpy(
+            async () => ({ recorded: true, count: 1, contact: { email: 'a@example.com', displayName: null } } as any),
+            async calls => {
+                await withReceiptSpy(async issued => {
+                    const ev: any = checkoutEvent({ livemode: true });
+                    ev.livemode = true;
+                    await SupportMoneyService.processStripeEvent(ev);
+                    const p = calls[0].payment;
+                    assert.strictEqual(p.kind, 'paid');
+                    assert.strictEqual(p.uid, 'uid-alice');
+                    assert.strictEqual(p.linkedToAccount, true);
+                    assert.strictEqual(p.receiptNumber, buildReceipt(issued[0]).number);
+                });
+            });
+        // Account missing: kept as a website payment, noted.
+        await withRecordSupportMoneySpy(async () => ({ recorded: false, reason: 'missing_account', count: 0 }), async () => {
+            await withWebDonations(async () => true, async saved => {
+                await withReceiptSpy(async () => {
+                    await SupportMoneyService.processStripeEvent(checkoutEvent({ customer_details: { email: 'g@example.com' } }));
+                    assert.strictEqual(saved[0].payment.uid, null);
+                    assert.strictEqual(saved[0].payment.note, 'account_missing:uid-alice');
+                });
+            });
+        });
+    });
 });
 
 // ─── APPLE IAP: AppleIAPService ──────────────────────────────────────────────
@@ -4639,6 +5000,258 @@ test('google play: a purchase for a deleted account is left unconsumed so Google
         assert.strictEqual(r.ok, false);
         assert.deepStrictEqual(consumed, []);
     }));
+});
+
+test('google play: the first record sends one receipt, with the order id, test flag and country', async () => {
+    const { GooglePlayIAPService, playAccountId } = await import('../services/googlePlayIAPService');
+    const { api } = fakePlay({
+        tok: { purchaseState: 0, consumptionState: 0, orderId: 'GPA.9', purchaseTimeMillis: '1700000000000',
+               obfuscatedExternalAccountId: playAccountId('uid_a'), purchaseType: 0, regionCode: 'FR' },
+    });
+    await withPlay(api, () => withRecordSupportMoneySpy(
+        async () => ({ recorded: true, count: 1, contact: { email: 'a@example.com', displayName: 'Ana B' } } as any),
+        () => withReceiptSpy(async issued => {
+            await GooglePlayIAPService.verifyAndRecord('uid_a', 'uk.co.stationly.support.t8', 'tok');
+            assert.strictEqual(issued.length, 1);
+            const r = issued[0];
+            assert.strictEqual(r.txnId, 'google_GPA.9', 'the ledger id, so the receipt is per payment');
+            assert.strictEqual(r.rail, 'google');
+            assert.strictEqual(r.storeRef, 'GPA.9');
+            assert.strictEqual(r.amountMinor, 800);
+            assert.strictEqual(r.paidAtMs, 1700000000000);
+            assert.strictEqual(r.test, true, 'license tester');
+            assert.strictEqual(r.regionCode, 'FR');
+            assert.strictEqual(r.linkedToAccount, true);
+        })));
+});
+
+test('google play: every call asks for the receipt; an account without an email leaves a skipped record', async () => {
+    const { GooglePlayIAPService, playAccountId } = await import('../services/googlePlayIAPService');
+    const { api } = fakePlay({
+        tok: { purchaseState: 0, consumptionState: 1, orderId: 'GPA.10', obfuscatedExternalAccountId: playAccountId('uid_a') },
+    });
+    await withPlay(api, () => withReceiptSpy(async issued => {
+        await withRecordSupportMoneySpy(async () => ({ recorded: false, reason: 'duplicate_txn', count: 1, contact: { email: 'a@example.com', displayName: null } } as any),
+            async () => { await GooglePlayIAPService.verifyAndRecord('uid_a', 'uk.co.stationly.support.t4', 'tok'); });
+        assert.strictEqual(issued.length, 1, 'a retry asks; the claim and the date rule decide');
+        await withRecordSupportMoneySpy(async () => ({ recorded: true, count: 1, contact: { email: null, displayName: null } } as any),
+            async () => { await GooglePlayIAPService.verifyAndRecord('uid_a', 'uk.co.stationly.support.t4', 'tok'); });
+        assert.strictEqual(issued.length, 2);
+        assert.strictEqual(issued[1].email, '', 'asked with no address: the service records it as skipped');
+    }));
+});
+
+test('google play: a promo code or reward gets the badge but no receipt and no place in the total', async () => {
+    const { GooglePlayIAPService, playAccountId, isFreePurchase } = await import('../services/googlePlayIAPService');
+    assert.deepStrictEqual([undefined, null, 0, 1, 2].map(t => isFreePurchase(t as any)), [false, false, false, true, true]);
+    const acct = playAccountId('uid_a');
+    const { api } = fakePlay({
+        promo: { purchaseState: 0, consumptionState: 1, orderId: 'GPA.11', obfuscatedExternalAccountId: acct, purchaseType: 1 },
+        reward: { purchaseState: 0, consumptionState: 1, orderId: 'GPA.12', obfuscatedExternalAccountId: acct, purchaseType: 2 },
+        paid: { purchaseState: 0, consumptionState: 1, orderId: 'GPA.13', obfuscatedExternalAccountId: acct },
+    });
+    await withPlay(api, () => withRecordSupportMoneySpy(
+        async () => ({ recorded: true, count: 1, contact: { email: 'a@example.com', displayName: null } } as any),
+        (calls) => withReceiptSpy(async issued => {
+            for (const tok of ['promo', 'reward', 'paid']) {
+                const r = await GooglePlayIAPService.verifyAndRecord('uid_a', 'uk.co.stationly.support.t8', tok);
+                assert.strictEqual(r.ok, true, `${tok} is still credited`);
+            }
+            assert.deepStrictEqual(calls.map((c: any) => c.payment.kind), ['promo', 'promo', 'paid'], 'only the real payment counts in the total');
+            assert.deepStrictEqual(issued.map(i => i.txnId), ['google_GPA.13'], 'only the real payment gets a receipt');
+        })));
+});
+
+test('payments ledger: Google hands over its order, kind, country and a receipt number matching the receipt', async () => {
+    const { GooglePlayIAPService, playAccountId } = await import('../services/googlePlayIAPService');
+    const acct = playAccountId('uid_a');
+    const { api } = fakePlay({
+        paid: { purchaseState: 0, consumptionState: 1, orderId: 'GPA.21', purchaseTimeMillis: '1700000000000', obfuscatedExternalAccountId: acct, regionCode: 'IE' },
+        tester: { purchaseState: 0, consumptionState: 1, orderId: 'GPA.22', obfuscatedExternalAccountId: acct, purchaseType: 0 },
+        promo: { purchaseState: 0, consumptionState: 1, orderId: 'GPA.23', obfuscatedExternalAccountId: acct, purchaseType: 1 },
+    });
+    await withPlay(api, () => withRecordSupportMoneySpy(
+        async () => ({ recorded: true, count: 1, contact: { email: 'a@example.com', displayName: null } } as any),
+        (calls) => withReceiptSpy(async issued => {
+            for (const tok of ['paid', 'tester', 'promo']) await GooglePlayIAPService.verifyAndRecord('uid_a', 'uk.co.stationly.support.t8', tok);
+            const [paid, tester, promo] = calls.map((c: any) => c.payment);
+            assert.strictEqual(paid.kind, 'paid');
+            assert.strictEqual(paid.storeRef, 'GPA.21');
+            assert.strictEqual(paid.productId, 'uk.co.stationly.support.t8');
+            assert.strictEqual(paid.regionCode, 'IE');
+            assert.strictEqual(paid.amountMinor, 800);
+            assert.strictEqual(paid.chargedMinor, null, 'Google does not tell us the charged price');
+            assert.strictEqual(paid.paidAtMs, 1700000000000);
+            assert.strictEqual(paid.receiptNumber, buildReceipt(issued[0]).number);
+            assert.strictEqual(calls[0].nowMs, paid.paidAtMs, 'account ledger, entry and receipt share one time');
+            assert.strictEqual(tester.kind, 'test');
+            assert.strictEqual(promo.kind, 'promo', 'a promo is still on the books, as no money');
+        })));
+});
+
+test('payments ledger: an unsigned Apple payload never writes the ledger (it could claim any transaction id)', async () => {
+    const { AppleIAPService } = await import('../services/appleIAPService');
+    const token = 'header.' + Buffer.from(JSON.stringify({
+        bundleId: 'com.stationly.mobile', productId: 'uk.co.stationly.support.t4', transactionId: '777', originalTransactionId: '777',
+        purchaseDate: 1700000000000, currency: 'EUR', price: 4990, environment: 'Production',
+    })).toString('base64url') + '.sig';
+    await withRecordSupportMoneySpy(async () => ({ recorded: true, count: 1, contact: { email: null, displayName: null } } as any), async calls => {
+        const r = await AppleIAPService.verifyAndRecord('u', token);
+        assert.strictEqual(r.ok, true, 'still credited as before (I12-02 closes that)');
+        assert.strictEqual(calls[0].payment, undefined, 'no accounting entry from an unsigned payload');
+    });
+});
+
+test('payments ledger: a vouched-for payment replaces a placeholder entry; nothing else is ever overwritten', async () => {
+    const { entryToWrite } = await import('../services/supportPayments');
+    const real = entry({ kind: 'paid', uid: 'buyer' });
+    assert.deepStrictEqual(entryToWrite(undefined, real), real, 'absent: written');
+    for (const k of ['unknown']) {
+        const out = entryToWrite({ kind: k as any, uid: 'attacker', note: k === 'unknown' ? 'backfill' : null } as any, real)!;
+        assert.strictEqual(out.uid, 'buyer', `${k} replaced by the real payment`);
+        assert.strictEqual(out.note, `replaced:${k}${k === 'unknown' ? '/backfill' : ''}`, 'the replacement is noted');
+    }
+    for (const k of ['paid', 'test', 'promo']) {
+        assert.strictEqual(entryToWrite({ kind: k as any } as any, real), null, `${k} is never overwritten`);
+    }
+    assert.strictEqual(entryToWrite({ kind: 'unknown' } as any, entry({ kind: 'unknown' })), null, 'a placeholder never replaces a placeholder');
+    // Through the real transaction: a backfilled `unknown` entry upgraded by the signed payment.
+    await withFakeTx({ 'users/buyer': {}, [`${PAYMENTS_COLLECTION}/cs_live_x`]: { kind: 'unknown', note: 'backfill', uid: 'someone' } }, async writes => {
+        const r = await UserService.recordSupportMoney({ uid: 'buyer', txnId: 'cs_live_x', amountMinor: 800, nowMs: PAID_AT, payment: real });
+        assert.strictEqual(r.recorded, true);
+        const set = writes.find(w => w.path === `${PAYMENTS_COLLECTION}/cs_live_x`)!;
+        assert.strictEqual(set.data.uid, 'buyer');
+        assert.strictEqual(set.data.kind, 'paid');
+    });
+});
+
+test('google play: a broken receipt system NEVER blocks the consume (Google refunds unconsumed purchases)', async () => {
+    const { GooglePlayIAPService, playAccountId } = await import('../services/googlePlayIAPService');
+    const { api, consumed } = fakePlay({ tok: { purchaseState: 0, consumptionState: 0, orderId: 'GPA.31', obfuscatedExternalAccountId: playAccountId('uid_a') } });
+    await withPlay(api, () => withRecordSupportMoneySpy(
+        async () => ({ recorded: true, count: 1, contact: { email: 'a@example.com', displayName: null } } as any),
+        () => withBrokenReceipts(async () => {
+            const r = await GooglePlayIAPService.verifyAndRecord('uid_a', 'uk.co.stationly.support.t4', 'tok');
+            assert.strictEqual(r.ok, true);
+            assert.deepStrictEqual(consumed, ['tok'], 'consumed: the payment stands');
+        })));
+});
+
+/** Run [body] with Apple's verifier replaced: every payload "verifies" as [decoded]. */
+async function withVerifiedApple(decoded: Record<string, unknown>, body: () => Promise<void>): Promise<void> {
+    const { AppleIAPService } = await import('../services/appleIAPService');
+    const anyA = AppleIAPService as any;
+    const saved = { verifier: anyA.verifier, init: anyA.isInitialized };
+    anyA.verifier = { verifyAndDecodeTransaction: async () => decoded };
+    anyA.isInitialized = true;
+    try { await body(); } finally { anyA.verifier = saved.verifier; anyA.isInitialized = saved.init; }
+}
+
+test('apple iap: a SIGNED payment is booked, receipted with what Apple charged, and asked again on a repeat', async () => {
+    const { AppleIAPService } = await import('../services/appleIAPService');
+    const decoded = {
+        bundleId: 'com.stationly.mobile', productId: 'uk.co.stationly.support.t4', transactionId: '888', originalTransactionId: '888',
+        purchaseDate: 1700000000000, currency: 'EUR', price: 4990, environment: 'Production',
+    };
+    await withVerifiedApple(decoded, () => withReceiptSpy(async issued => {
+        await withRecordSupportMoneySpy(async () => ({ recorded: true, count: 1, contact: { email: 'a@example.com', displayName: 'Ana B' } } as any), async calls => {
+            await AppleIAPService.verifyAndRecord('u', 'signed.jws.payload');
+            const p = calls[0].payment;
+            assert.strictEqual(p.kind, 'paid');
+            assert.strictEqual(p.amountMinor, 400, 'our tier price on the books');
+            assert.strictEqual(p.chargedMinor, 499);
+            assert.strictEqual(p.chargedCurrency, 'EUR');
+            assert.strictEqual(p.storeRef, '888');
+            assert.strictEqual(issued[0].amountMinor, 499, 'the receipt shows what Apple charged');
+            assert.strictEqual(issued[0].currency, 'EUR');
+            assert.strictEqual(p.receiptNumber, buildReceipt(issued[0]).number);
+        });
+        await withRecordSupportMoneySpy(async () => ({ recorded: false, reason: 'duplicate_txn', count: 1, contact: { email: 'a@example.com', displayName: null } } as any), async () => {
+            await AppleIAPService.verifyAndRecord('u', 'signed.jws.payload');
+        });
+        assert.strictEqual(issued.length, 2, 'a repeat asks too (the claim and the date rule decide)');
+        await withRecordSupportMoneySpy(async () => ({ recorded: false, reason: 'missing_account', count: 0 } as any), async () => {
+            await AppleIAPService.verifyAndRecord('gone', 'signed.jws.payload');
+        });
+        assert.strictEqual(issued.length, 2, 'no account: no receipt');
+    }));
+    await withVerifiedApple({ ...decoded, environment: 'Sandbox' }, () => withReceiptSpy(async issued => {
+        await withRecordSupportMoneySpy(async () => ({ recorded: true, count: 1, contact: { email: null, displayName: null } } as any), async calls => {
+            await AppleIAPService.verifyAndRecord('u', 'signed.jws.payload');
+            assert.strictEqual(calls[0].payment.kind, 'test');
+            assert.strictEqual(issued[0].test, true);
+            assert.strictEqual(issued[0].email, '', 'no address: the service records it as skipped');
+        });
+    }));
+});
+
+test('apple iap: a SIGNED payment for an account that no longer exists is booked unlinked, not lost', async () => {
+    const { AppleIAPService } = await import('../services/appleIAPService');
+    const decoded = { bundleId: 'com.stationly.mobile', productId: 'uk.co.stationly.support.t4', transactionId: '901', originalTransactionId: '901',
+        purchaseDate: 1700000000000, currency: 'GBP', price: 4000, environment: 'Production' };
+    await withVerifiedApple(decoded, () => withRecordSupportMoneySpy(async () => ({ recorded: false, reason: 'missing_account', count: 0 } as any), () =>
+        withReceiptSpy(async issued => {
+            await withFakeTx({}, async writes => {
+                await AppleIAPService.verifyAndRecord('gone_uid', 'signed.jws.payload');
+                const set = writes.find(w => w.path === `${PAYMENTS_COLLECTION}/apple_901`)!;
+                assert.ok(set, 'booked in the ledger');
+                assert.strictEqual(set.data.uid, null);
+                assert.strictEqual(set.data.linkedToAccount, false);
+                assert.strictEqual(set.data.kind, 'paid');
+                assert.strictEqual(set.data.note, 'account_missing:gone_uid');
+            });
+            assert.strictEqual(issued.length, 0, 'no account, no email: no receipt');
+        })));
+});
+
+test('backfill: old payments are classified conservatively', async () => {
+    const { backfillKind } = await import('../scripts/support_payments_backfill');
+    assert.strictEqual(backfillKind('cs_live_a', false), 'paid');
+    assert.strictEqual(backfillKind('cs_test_a', true), 'test');
+    assert.strictEqual(backfillKind('apple_1', true), 'paid', 'the old total held only signed production Apple payments');
+    assert.strictEqual(backfillKind('apple_1', false), 'unknown');
+    assert.strictEqual(backfillKind('google_GPA.1', true), 'unknown', 'the old total also held promo codes: never assumed paid');
+    assert.strictEqual(backfillKind('google_GPA.1', false), 'unknown');
+});
+
+test('support service: a free checkout (100% coupon or £0) is booked as promo, with no receipt and no place in the total', async () => {
+    await withStripeEventLedger(async () => {
+        for (const over of [{ payment_status: 'no_payment_required', amount_total: 0 }, { amount_total: 0 }]) {
+            await withRecordSupportMoneySpy(async () => ({ recorded: true, count: 1, contact: { email: 'a@example.com', displayName: null } } as any), async calls => {
+                await withReceiptSpy(async issued => {
+                    const out = await SupportMoneyService.processStripeEvent(checkoutEvent({ ...over, livemode: true }));
+                    assert.strictEqual(out.status, 'recorded', 'the badge is still granted');
+                    assert.strictEqual(calls[0].payment.kind, 'promo');
+                    assert.strictEqual(issued.length, 0, 'no "Paid £0.00" receipt');
+                });
+            });
+        }
+        await withWebDonations(async () => true, async saved => {
+            await withReceiptSpy(async issued => {
+                await SupportMoneyService.processStripeEvent(checkoutEvent({ client_reference_id: 'web', amount_total: 0, customer_details: { email: 'd@example.com' } }));
+                assert.strictEqual(saved[0].payment.kind, 'promo');
+                assert.strictEqual(issued.length, 0);
+            });
+        });
+    });
+});
+
+test('apple iap: an unverified payload is credited as before but never triggers a receipt email', async () => {
+    // verify-iap has no token check yet (I12-02). If an unverified payload sent
+    // an email, anyone could make us email any account. Only a payload Apple's
+    // signature vouches for gets a receipt.
+    const { AppleIAPService } = await import('../services/appleIAPService');
+    const token = 'header.' + Buffer.from(JSON.stringify({
+        bundleId: 'com.stationly.mobile', productId: 'uk.co.stationly.support.t4',
+        transactionId: '555', originalTransactionId: '555', purchaseDate: Date.now(), currency: 'GBP', price: 4000,
+    })).toString('base64url') + '.sig';
+    await withRecordSupportMoneySpy(
+        async () => ({ recorded: true, count: 1, contact: { email: 'victim@example.com', displayName: null } } as any),
+        () => withReceiptSpy(async issued => {
+            const r = await AppleIAPService.verifyAndRecord('u', token);
+            assert.strictEqual(r.ok, true);
+            assert.strictEqual(issued.length, 0);
+        }));
 });
 
 

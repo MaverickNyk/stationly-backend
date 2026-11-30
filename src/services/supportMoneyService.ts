@@ -2,7 +2,9 @@ import { LocalDbService } from './localDbService';
 import { SupportMoneyConfigService, WEB_CLIENT_REFERENCE } from './supportMoneyConfigService';
 import { SupportMoneyStatsService } from './supportMoneyStatsService';
 import { UserService } from './userService';
-import { EmailService } from './emailService';
+import { SupportReceiptService } from './supportReceipt/supportReceiptService';
+import { ReceiptInput, maskEmail } from './supportReceipt/receiptModel';
+import { SupportPayment, PAYMENTS_COLLECTION, paymentDocId, paymentEntry, safePaidAt, entryToWrite } from './supportPayments';
 import { isStaging } from '../utils/formatters';
 import { db } from '../config/firebase';
 import * as admin from 'firebase-admin';
@@ -47,6 +49,9 @@ export type SupportMoneyOutcome =
     | { status: 'recorded'; uid: string; amountMinor: number; txnId: string; count: number }
     | { status: 'duplicate'; eventId: string }
     | { status: 'ignored'; reason: string }
+    /** A website payment (no account, by design), saved to `web_donations`. */
+    | { status: 'web'; txnId: string; amountMinor: number; duplicate: boolean }
+    /** Money no account holds and that did not come from the website: reconcile by hand. */
     | { status: 'unattributed'; eventId: string; amountMinor: number };
 
 // ─── pure helpers (exported for the regression suite) ────────────────────────
@@ -132,7 +137,8 @@ export class StripeEventLedger {
  * acquire a log line that the first's alert does not match.
  */
 function logUnattributed(fault: string, eventId: string, amountMinor: number, currency: string, session: any): void {
-    const email = session?.customer_details?.email ?? session?.customer_email ?? '?';
+    // Masked: enough to find the payment in Stripe, not a copy of the address in our logs.
+    const email = maskEmail(session?.customer_details?.email ?? session?.customer_email ?? '');
     console.error(
         `SUPPORT_MONEY: ❌ UNATTRIBUTED contribution — ${fault}. ` +
         `event ${eventId}, amount ${amountMinor} ${currency}, ` +
@@ -206,106 +212,129 @@ export class SupportMoneyService {
 
         const payerEmail = (session?.customer_details?.email ?? session?.customer_email ?? '').trim().toLowerCase();
         const payerName = (session?.customer_details?.name ?? '').trim();
+        // What the payer sees on their bank statement and what Stripe's
+        // dashboard searches by. Shorter than the session id.
+        const storeRef = typeof session.payment_intent === 'string' && session.payment_intent ? session.payment_intent : txnId;
+        const paidAtMs = safePaidAt(Number(event?.created) * 1000, Date.now());
+        // Nothing was charged: a 100% coupon (`no_payment_required`) or a £0
+        // total. On the books as `promo` (no money), no receipt, not in the total.
+        const free = amountMinor <= 0 || session.payment_status === 'no_payment_required';
+        const testMode = event?.livemode === false;
+        // The accounting entry, written with the payment in one transaction.
+        const ledger = (over: { uid: string | null; linked: boolean; note?: string }): SupportPayment => paymentEntry({
+            txnId, rail: 'stripe', kind: free ? 'promo' : testMode ? 'test' : 'paid',
+            uid: over.uid, linkedToAccount: over.linked, amountMinor, currency,
+            chargedMinor: amountMinor, chargedCurrency: currency, storeRef,
+            storeEnvironment: testMode ? 'test' : 'live', paidAtMs, note: over.note ?? null,
+        });
+        const receipt = (over: { uid: string | null; email: string; name: string | null; linked: boolean }): ReceiptInput => ({
+            txnId, rail: 'stripe', uid: over.uid, email: over.email, name: over.name,
+            amountMinor, currency, paidAtMs, storeRef, test: testMode, linkedToAccount: over.linked,
+        });
+        /**
+         * Ask for the receipt on every delivery. Never throws and never holds
+         * the webhook past one write (SupportReceiptService.request): repeats
+         * are no-ops, a payment from before receipts went live is ignored, and
+         * a claim that could not be written is made up by the hourly reconcile.
+         * Nothing for a free checkout.
+         */
+        const claimReceipt = async (input: ReceiptInput) => {
+            if (!free) await SupportReceiptService.request(input);
+        };
+        const webReceipt = receipt({ uid: null, email: payerEmail, name: payerName || null, linked: false });
 
         if (!isUsableUid(uid)) {
-            // Voluntary web contribution without an account.
-            // Capture the contribution in Firestore so email and donation records are preserved.
-            await SupportMoneyService.recordWebDonation({
-                txnId,
-                eventId,
-                email: payerEmail || null,
-                name: payerName || null,
-                amountMinor,
-                currency,
+            // The website (`client_reference_id=web`): no account, by design.
+            // Saved, or the webhook 500s and Stripe retries: never answered
+            // "handled" with the record lost.
+            const saved = await SupportMoneyService.recordWebDonation({
+                txnId, eventId, email: payerEmail || null, name: payerName || null, amountMinor, currency,
+                paidAtMs, paymentIntent: storeRef, payment: ledger({ uid: null, linked: false }),
             });
-
-            if (payerEmail) {
-                EmailService.sendSupportThankYouEmail(
-                    payerEmail,
-                    payerName,
-                    amountMinor,
-                    currency,
-                    txnId,
-                ).catch(err => console.error('SUPPORT_MONEY: ⚠️ sendSupportThankYouEmail threw for web contribution:', err));
-            }
-
-            logUnattributed('no usable client_reference_id on the checkout (web donation recorded)', eventId, amountMinor, currency, session);
+            await claimReceipt(webReceipt);
             await StripeEventLedger.mark(eventId, type);
+            if (uid === WEB_CLIENT_REFERENCE) {
+                console.log(`SUPPORT_MONEY: ✅ website contribution ${txnId}: ${amountMinor} ${currency} from ${maskEmail(payerEmail)}${saved.isNew ? '' : ' (already saved)'}${free ? ' (nothing charged)' : ''}`);
+                return { status: 'web', txnId, amountMinor, duplicate: !saved.isNew };
+            }
+            // A checkout with no reference at all: not from our website or app.
+            logUnattributed('no usable client_reference_id on the checkout (saved to web_donations)', eventId, amountMinor, currency, session);
             return { status: 'unattributed', eventId, amountMinor };
         }
 
         const now = Date.now();
-
+        let result: Awaited<ReturnType<typeof UserService.recordSupportMoney>>;
         try {
-            const result = await UserService.recordSupportMoney({
+            result = await UserService.recordSupportMoney({
                 uid,
                 txnId,
                 amountMinor,
                 currency,
                 nowMs: now,
+                payment: ledger({ uid, linked: true }),
             });
-            await StripeEventLedger.mark(eventId, type);
-
-            if (!result.recorded) {
-                if (result.reason === 'missing_account') {
-                    // Paid, signature-verified, and the uid names no account —
-                    // deleted between checkout and webhook, or a hand-edited link.
-                    await SupportMoneyService.recordWebDonation({
-                        txnId,
-                        eventId,
-                        email: payerEmail || null,
-                        name: payerName || null,
-                        amountMinor,
-                        currency,
-                    });
-                    if (payerEmail) {
-                        EmailService.sendSupportThankYouEmail(
-                            payerEmail,
-                            payerName,
-                            amountMinor,
-                            currency,
-                            txnId,
-                        ).catch(err => console.error('SUPPORT_MONEY: ⚠️ sendSupportThankYouEmail threw:', err));
-                    }
-                    logUnattributed(`uid ${uid} has no account`, eventId, amountMinor, currency, session);
-                    return { status: 'unattributed', eventId, amountMinor };
-                }
-                // The document already carries this txnId — a redelivery the
-                // SQLite ledger missed, or the second of the two crediting
-                // events one session can emit. Benign either way.
-                return { status: 'duplicate', eventId };
-            }
-
-            if (payerEmail) {
-                EmailService.sendSupportThankYouEmail(
-                    payerEmail,
-                    payerName,
-                    amountMinor,
-                    currency,
-                    txnId,
-                ).catch(err => console.error('SUPPORT_MONEY: ⚠️ sendSupportThankYouEmail threw:', err));
-            }
-
-            const activeUntil = now + SupportMoneyConfigService.badgeDurationMs();
-            console.log(
-                `SUPPORT_MONEY: ✅ contribution #${result.count} recorded for ${uid} — ` +
-                `${amountMinor} ${currency}, txn ${txnId}, badge until ` +
-                `${new Date(activeUntil).toISOString()} ` +
-                `(env=${isStaging() ? 'staging' : 'production'}, event=${eventId})`,
-            );
-            return { status: 'recorded', uid, amountMinor, txnId, count: result.count };
         } catch (err: any) {
             // A genuine Firestore failure. Do NOT mark processed — let Stripe
             // redeliver so it gets applied on a later attempt. The webhook route
             // turns this into a 500 for the same reason.
-            console.error(`SUPPORT_MONEY: ❌ recordSupportMoney threw for ${uid} (event ${eventId})`, err);
+            console.error(`SUPPORT_MONEY: ❌ recording failed for ${uid} (event ${eventId})`, err);
             throw err;
         }
+
+        if (!result.recorded && result.reason === 'missing_account') {
+            // Paid, signature-verified, and the uid names no account —
+            // deleted between checkout and webhook, or a hand-edited link.
+            // Kept as a website contribution so the money is on record.
+            const saved = await SupportMoneyService.recordWebDonation({
+                txnId, eventId, email: payerEmail || null, name: payerName || null, amountMinor, currency,
+                paidAtMs, paymentIntent: storeRef, payment: ledger({ uid: null, linked: false, note: `account_missing:${uid}` }),
+            });
+            if (saved.onAccount) {
+                // Recorded on that account by an earlier delivery, which then
+                // failed; the account has since been deleted. Not a new payment.
+                await StripeEventLedger.mark(eventId, type);
+                return { status: 'duplicate', eventId };
+            }
+            await claimReceipt(webReceipt);
+            await StripeEventLedger.mark(eventId, type);
+            logUnattributed(`uid ${uid} has no account`, eventId, amountMinor, currency, session);
+            return { status: 'unattributed', eventId, amountMinor };
+        }
+
+        // The address they typed at checkout first; the account's as a fallback.
+        const email = payerEmail || result.contact?.email || '';
+        await claimReceipt(receipt({ uid, email, name: payerName || result.contact?.displayName || null, linked: true }));
+        await StripeEventLedger.mark(eventId, type);
+
+        if (!result.recorded) {
+            // The document already carries this txnId — a redelivery the
+            // SQLite ledger missed, or the second of the two crediting
+            // events one session can emit. Benign either way.
+            return { status: 'duplicate', eventId };
+        }
+
+        const activeUntil = now + SupportMoneyConfigService.badgeDurationMs();
+        console.log(
+            `SUPPORT_MONEY: ✅ contribution #${result.count} recorded for ${uid} — ` +
+            `${amountMinor} ${currency}, txn ${txnId}, badge until ` +
+            `${new Date(activeUntil).toISOString()} ` +
+            `(env=${isStaging() ? 'staging' : 'production'}, event=${eventId})`,
+        );
+        return { status: 'recorded', uid, amountMinor, txnId, count: result.count };
     }
 
     /**
-     * Persists anonymous/web donations into Firestore so the supporter's email,
-     * amount and transaction reference are safely recorded.
+     * Saves a website contribution (no account) to `web_donations/{txnId}`,
+     * and its accounting entry to `support_payments/{txnId}`, in one
+     * transaction.
+     *
+     * `isNew` is true the first time, false when this payment was already
+     * saved (a redelivery; a missing accounting entry is added then).
+     * `onAccount` is true when the ledger already books this payment to an
+     * account (a delivery recorded it there before the account was deleted):
+     * nothing is written, it is not a website payment. THROWS on a
+     * real Firestore failure, so the webhook answers 500 and Stripe retries:
+     * swallowing it here used to answer "handled" with the record lost.
      */
     static async recordWebDonation(donation: {
         txnId: string;
@@ -314,25 +343,46 @@ export class SupportMoneyService {
         name: string | null;
         amountMinor: number;
         currency: string;
-    }): Promise<void> {
+        /** When Stripe took the payment. */
+        paidAtMs?: number;
+        /** The Stripe payment intent, for finding it in the dashboard. */
+        paymentIntent?: string | null;
+        payment?: SupportPayment;
+    }): Promise<{ isNew: boolean; onAccount?: boolean }> {
+        const { payment, ...fields } = donation;
+        const webRef = db.collection('web_donations').doc(donation.txnId);
+        const paymentRef = payment ? db.collection(PAYMENTS_COLLECTION).doc(paymentDocId(donation.txnId)) : null;
+        let isNew: boolean;
+        let onAccount: boolean;
         try {
-            await db.collection('web_donations').doc(donation.txnId).set({
-                ...donation,
-                source: 'web',
-                status: 'paid',
-                createdAt: admin.firestore.FieldValue.serverTimestamp(),
-            }, { merge: true });
-            console.log(`SUPPORT_MONEY: 💾 Web donation ${donation.txnId} saved to Firestore (email: ${donation.email || 'none'})`);
-            await SupportMoneyStatsService.recordTxn({
-                txnId: donation.txnId,
-                amountMinor: donation.amountMinor,
-                currency: donation.currency,
-                atMs: Date.now(),
-                web: true,
-            });
-        } catch (err) {
-            // Best effort so database issues never block the webhook response
-            console.warn('SUPPORT_MONEY: ⚠️ Failed to save web donation to Firestore:', err);
+            // The outcome is RETURNED from the callback, never set outside it:
+            // Firestore may run the callback more than once under contention.
+            ({ isNew, onAccount } = await db.runTransaction(async (tx): Promise<{ isNew: boolean; onAccount: boolean }> => {
+                const webSnap = await tx.get(webRef);
+                const paySnap = paymentRef ? await tx.get(paymentRef) : null;
+                const stored = paySnap?.exists ? (paySnap.data() as Partial<SupportPayment>) : undefined;
+                if (!webSnap.exists && stored?.linkedToAccount) return { isNew: false, onAccount: true };
+                const entry = paymentRef && payment ? entryToWrite(stored, payment) : null;
+                if (paymentRef && entry) tx.set(paymentRef, entry);
+                if (webSnap.exists) return { isNew: false, onAccount: false };
+                tx.set(webRef, {
+                    ...fields,
+                    paidAtMs: fields.paidAtMs ?? null,
+                    paymentIntent: fields.paymentIntent ?? null,
+                    source: 'web',
+                    status: 'paid',
+                    createdAt: admin.firestore.FieldValue.serverTimestamp(),
+                });
+                return { isNew: true, onAccount: false };
+            }));
+        } catch (err: any) {
+            console.error(`SUPPORT_MONEY: ❌ web contribution ${donation.txnId} not saved; Stripe will retry:`, err?.message ?? err);
+            throw err;
         }
+        if (!isNew) return { isNew, onAccount };
+        console.log(`SUPPORT_MONEY: 💾 web contribution ${donation.txnId} saved (email: ${maskEmail(donation.email)})`);
+        // The monthly total is summed from the ledger entry just written.
+        if (payment?.kind === 'paid') SupportMoneyStatsService.markStale();
+        return { isNew };
     }
 }

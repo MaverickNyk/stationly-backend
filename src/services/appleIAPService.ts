@@ -2,6 +2,9 @@ import fs from 'fs';
 import path from 'path';
 import { SignedDataVerifier, Environment } from '@apple/app-store-server-library';
 import { UserService } from './userService';
+import { SupportReceiptService } from './supportReceipt/supportReceiptService';
+import { minorFromMilliunits } from './supportReceipt/receiptModel';
+import { paymentEntry, appleKindOf, safePaidAt, bookUnlinked } from './supportPayments';
 
 /**
  * Apple In-App Purchase verification and contribution processing.
@@ -176,6 +179,25 @@ export class AppleIAPService {
         const currency = tierInfo ? 'GBP' : (decoded.currency || 'GBP');
         const purchaseDateMs = decoded.purchaseDate ? Number(decoded.purchaseDate) : Date.now();
 
+        // What Apple actually charged, in the buyer's currency, when the
+        // payload says; our tier price otherwise. Used by the ledger and the receipt.
+        const charged = typeof decoded.price === 'number' && decoded.price > 0 && typeof decoded.currency === 'string' && decoded.currency
+            ? { minor: minorFromMilliunits(decoded.price, decoded.currency), currency: decoded.currency.toUpperCase() }
+            : { minor: amountMinor, currency };
+        const paidAtMs = safePaidAt(purchaseDateMs, Date.now());
+
+        // The accounting entry, only for a payload Apple's signature vouches
+        // for. verify-iap is unauthenticated until I12-02, so an unsigned one
+        // could otherwise claim any transaction id (they are sequential) with
+        // any account and amount, first.
+        const storeRef = String(decoded.transactionId || transactionId);
+        const entry = (owner: { uid: string | null; linked: boolean; note?: string }) => paymentEntry({
+            txnId, rail: 'apple', kind: appleKindOf(decoded.environment), uid: owner.uid, linkedToAccount: owner.linked,
+            amountMinor, currency, chargedMinor: charged.minor, chargedCurrency: charged.currency, storeRef, productId,
+            storeEnvironment: typeof decoded.environment === 'string' ? decoded.environment : null, paidAtMs,
+            note: owner.note ?? null,
+        });
+
         // 5. Record transaction in Firestore via UserService
         const outcome = await UserService.recordSupportMoney({
             uid,
@@ -183,12 +205,42 @@ export class AppleIAPService {
             amountMinor,
             currency,
             nowMs: purchaseDateMs,
-            // Sandbox, Xcode and TestFlight money is not real money, and an
-            // unverified payload is not evidence of any.
-            countInTotal: verified && decoded.environment === 'Production',
+            payment: verified ? entry({ uid, linked: true }) : undefined,
         });
 
-        console.log(`APPLE_IAP: ✅ Successfully recorded transaction ${txnId} for ${uid} (recorded: ${outcome.recorded}, count: ${outcome.count})`);
+        if (outcome.reason === 'missing_account') {
+            // The uid names no account (deleted, or a stale uid). The iOS app
+            // has already finished the transaction (I12-03), so the money is
+            // taken: book it, unlinked, rather than lose it. No receipt (no
+            // account email). Not credited to anyone.
+            if (verified) await bookUnlinked(entry({ uid: null, linked: false, note: `account_missing:${uid}` }));
+            console.error(`APPLE_IAP: ❌ ${txnId} paid for uid ${uid}, which has no account${verified ? '; booked unlinked' : ''}`);
+        } else {
+            console.log(`APPLE_IAP: ✅ Successfully recorded transaction ${txnId} for ${uid} (recorded: ${outcome.recorded}, count: ${outcome.count})`);
+        }
+
+        // Thank-you + receipt, only for a payload Apple's signature vouches
+        // for: an unverified one is not evidence of a payment. Asked on every
+        // call (repeats are no-ops; a purchase from before receipts went live
+        // is ignored; a claim that cannot be written is picked up by the hourly
+        // reconcile). KNOWN GAP until I12-02 (no token check, uid from the
+        // body): a genuine signed payload can be replayed under another
+        // account, which is then credited and receives the receipt.
+        if (verified && outcome.reason !== 'missing_account') {
+            await SupportReceiptService.request({
+                txnId,
+                rail: 'apple',
+                uid,
+                email: outcome.contact?.email ?? '',
+                name: outcome.contact?.displayName ?? null,
+                amountMinor: charged.minor,
+                currency: charged.currency,
+                paidAtMs,
+                storeRef,
+                test: decoded.environment !== 'Production',
+                linkedToAccount: true,
+            });
+        }
 
         return {
             ok: true,
