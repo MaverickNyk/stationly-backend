@@ -5,7 +5,6 @@ import { verifyEmailHtml } from '../templates/verifyEmailTemplate';
 import { waitlistEmailHtml } from '../templates/waitlistEmailTemplate';
 import { androidLaunchNotificationHtml } from '../templates/androidLaunchNotificationTemplate';
 import { iosLaunchNotificationHtml } from '../templates/iosLaunchNotificationTemplate';
-import { supportThankYouEmailHtml } from '../templates/supportThankYouEmailTemplate';
 import { isStaging, getGreetingName } from '../utils/formatters';
 import { db } from '../config/firebase';
 import * as admin from 'firebase-admin';
@@ -17,14 +16,21 @@ const pfx = () => isStaging() ? '[Staging] ' : '';
 
 export class EmailService {
     /**
-     * Asynchronously logs email dispatch status to Firestore.
-     * Does not await the database write so email flow is unaffected.
+     * Logs a send to `emailLogs` and counts it against the Resend quota. Not
+     * awaited, so a slow log never slows a send. Also used by the support
+     * receipts (services/supportReceipt), which send through their own client.
      */
-    private static logEmailToFirestore(emailType: string, recipient: string, subject: string, status: 'success' | 'error', errorMsg?: string, bcc?: string[]) {
+    static logEmail(emailType: string, recipient: string, subject: string, status: 'success' | 'error', errorMsg?: string, bcc?: string[]): Promise<void> {
+        return this.logEmailToFirestore(emailType, recipient, subject, status, errorMsg, bcc);
+    }
+
+    /** Returns the write, already caught, for callers that must wait for it (scripts). Never rejects. */
+    private static logEmailToFirestore(emailType: string, recipient: string, subject: string, status: 'success' | 'error', errorMsg?: string, bcc?: string[]): Promise<void> {
         // Count against Resend's transactional quota (each recipient is one email).
         // Best effort: it must never get in the way of the log below.
-        try { if (status === 'success') EmailUsage.record(1 + (bcc?.length || 0)); } catch { /* counter only */ }
-        db.collection('emailLogs').add({
+        let counted: Promise<void> = Promise.resolve();
+        try { if (status === 'success') counted = EmailUsage.record(1 + (bcc?.length || 0)); } catch { /* counter only */ }
+        const logged = db.collection('emailLogs').add({
             emailType,
             recipient,
             bcc: bcc || null,
@@ -32,9 +38,10 @@ export class EmailService {
             status,
             errorMsg: errorMsg || null,
             createdAt: admin.firestore.FieldValue.serverTimestamp()
-        }).catch(err => {
+        }).then(() => undefined).catch(err => {
             console.error('[EmailService] Failed to log email to Firestore asynchronously:', err);
         });
+        return Promise.all([counted, logged]).then(() => undefined);
     }
 
     static async sendWelcomeEmail(email: string, name: string, platform?: string): Promise<void> {
@@ -164,40 +171,6 @@ export class EmailService {
         } catch (err: any) {
             console.error(`[EmailService] Failed to send iOS launch notification email (exception) to ${email}:`, err);
             this.logEmailToFirestore('ios_launch', email, subject, 'error', err.message || String(err), bcc);
-        }
-    }
-
-    static async sendSupportThankYouEmail(
-        email: string,
-        name?: string | null,
-        amountMinor: number = 0,
-        currency: string = 'GBP',
-        txnId?: string,
-    ): Promise<void> {
-        const greetingName = getGreetingName(name, email);
-        const subject = `${pfx()}Thank you for supporting Stationly ❤️`;
-        try {
-            const { error } = await resend.emails.send({
-                from: FROM,
-                to: email,
-                subject,
-                html: supportThankYouEmailHtml({
-                    name,
-                    email,
-                    amountMinor,
-                    currency,
-                    txnId,
-                }),
-            });
-            if (error) {
-                console.error(`[EmailService] Failed to send support thank you email to ${email}:`, error);
-                this.logEmailToFirestore('support_thank_you', email, subject, 'error', error.message || JSON.stringify(error));
-            } else {
-                this.logEmailToFirestore('support_thank_you', email, subject, 'success');
-            }
-        } catch (err: any) {
-            console.error(`[EmailService] Failed to send support thank you email (exception) to ${email}:`, err);
-            this.logEmailToFirestore('support_thank_you', email, subject, 'error', err.message || String(err));
         }
     }
 }

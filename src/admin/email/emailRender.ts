@@ -32,6 +32,8 @@ export interface RenderContext {
     unsubscribeUrl?: string;
     /** Staging marks every subject. */
     subjectPrefix?: string;
+    /** The footer's copyright year. Defaults to now; receipts pass the payment's year so a render is repeatable. */
+    year?: number;
 }
 
 export interface Rendered {
@@ -261,6 +263,32 @@ function blockHtml(b: EmailBlock, ctx: RenderContext, refStart: { n: number }): 
             const h = Math.max(4, Math.min(80, Number(b.size) || 16));
             return `<tr><td height="${h}" style="height:${h}px;font-size:0;line-height:0;">&nbsp;</td></tr>`;
         }
+        case 'receipt': {
+            // Values are plain text (escaped), never Markdown: they come from
+            // payment data, not from an editor.
+            // Phone-safe: the label column is a fixed share and every value
+            // wraps (references break anywhere), so no value can push the
+            // table, and with it the whole email, wider than the screen. Under
+            // 620px each row stacks, label above value, full width (.rc-t,
+            // .rc-r, .rc-l, .rc-v in the head styles). The total sits in its
+            // own table so it stays on one line.
+            const cell = 'font-family:' + FONT + ';font-size:14px;line-height:1.5;padding:9px 0;border-top:1px solid #EEEEEE;';
+            const wrap = 'overflow-wrap:anywhere;word-wrap:break-word;word-break:break-word;';
+            const rows = (b.rows || []).map((r) =>
+                `<tr class="rc-r"><td class="rc-l" valign="top" width="34%" style="${cell}color:${MUTED};padding-right:12px;width:34%;">${esc(r.label)}</td>`
+                + `<td class="rc-v" valign="top" align="right" style="${cell}color:${INK};text-align:right;${r.mono ? "font-family:Menlo,Consolas,'Courier New',monospace;font-size:12px;word-break:break-all;" : wrap}">${esc(r.value)}</td></tr>`).join('');
+            const status = b.status
+                ? `<span style="display:inline-block;background-color:#ECFDF3;border:1px solid #BBF7D0;color:#15803D;font-family:${FONT};font-size:11px;font-weight:800;letter-spacing:1px;text-transform:uppercase;padding:3px 9px;border-radius:999px;">${esc(b.status)}</span>`
+                : '';
+            const head = `<table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0"><tr>`
+                + `<td valign="middle" style="color:${RED};font-family:${FONT};font-size:11px;font-weight:800;letter-spacing:2px;text-transform:uppercase;padding:0 0 4px 0;">${esc(b.title)}</td>`
+                + `<td valign="middle" align="right" style="padding:0 0 4px 0;">${status}</td></tr>`
+                + `<tr><td colspan="2" style="color:${INK};font-family:Menlo,Consolas,'Courier New',monospace;font-size:13px;font-weight:700;padding:0 0 10px 0;">${esc(b.number)}</td></tr></table>`;
+            const total = `<tr><td style="font-family:${FONT};font-size:15px;font-weight:800;color:${INK};padding:12px 0 0 0;border-top:2px solid ${INK};">${esc(b.total.label)}</td>`
+                + `<td align="right" style="font-family:${FONT};font-size:18px;font-weight:800;color:${INK};padding:12px 0 0 0;border-top:2px solid ${INK};text-align:right;">${esc(b.total.value)}</td></tr>`;
+            const note = b.note ? `<p style="color:${MUTED};font-family:${FONT};font-size:12px;line-height:1.6;margin:14px 0 0 0;">${esc(b.note)}</p>` : '';
+            return row(`<table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="table-layout:fixed;width:100%;"><tr><td class="note-pad" style="background-color:#FAFAFA;border:1px solid #E5E5E5;border-radius:16px;padding:20px 22px 18px 22px;">${head}<table class="rc-t" role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="width:100%;">${rows}</table><table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="width:100%;">${total}</table>${note}</td></tr></table>`, '4px 40px 24px 40px');
+        }
     }
     return '';
 }
@@ -280,6 +308,13 @@ function blockText(b: EmailBlock, ctx: RenderContext, refStart: { n: number }): 
         case 'signoff': return [b.text ? plain(b.text, ctx) : '', plain(b.name, ctx) + (b.role ? `\n${plain(b.role, ctx)}` : '') + (b.url && isSafeUrl(mergeTokens(b.url.trim(), ctx, false)) ? `\n${mergeTokens(b.url.trim(), ctx, false)}` : '')].filter(Boolean).join('\n\n');
         case 'divider': return '---';
         case 'spacer': return '';
+        case 'receipt': return [
+            `${b.title.toUpperCase()}${b.status ? ` (${b.status})` : ''}`,
+            b.number,
+            ...(b.rows || []).map((r) => `${r.label}: ${r.value}`),
+            `${b.total.label}: ${b.total.value}`,
+            b.note || '',
+        ].filter(Boolean).join('\n');
     }
     return '';
 }
@@ -344,6 +379,9 @@ a { color:${RED}; }
   .hero-title { font-size:26px!important; letter-spacing:-0.5px!important; }
   .btn-link   { display:block!important; text-align:center!important; }
   .note-pad   { padding:16px 16px 8px 16px!important; }
+  .rc-t, .rc-t tbody, .rc-r { display:block!important; width:100%!important; }
+  .rc-l       { display:block!important; width:auto!important; padding:10px 0 1px 0!important; }
+  .rc-v       { display:block!important; width:auto!important; text-align:left!important; border-top:0!important; padding:0 0 10px 0!important; }
 }
 </style>
 </head>
@@ -359,7 +397,7 @@ ${body}
 <tr><td height="12" style="height:12px;font-size:0;line-height:0;">&nbsp;</td></tr>
 <tr><td align="center" bgcolor="#FAFAFA" style="padding:20px 36px 26px 36px;background-color:#FAFAFA;border-top:1px solid #EEEEEE;">
 ${reason ? `<p style="color:#999999;font-family:${FONT};font-size:12px;line-height:1.7;margin:0 0 8px 0;">${reason}</p>` : ''}
-<p style="color:#AAAAAA;font-family:${FONT};font-size:12px;line-height:1.7;margin:0;">&copy; ${new Date().getUTCFullYear()} Stationly Ltd &nbsp;&middot;&nbsp; London, UK<br><a href="${esc(ctx.webUrl)}/privacy" target="_blank" style="color:#BBBBBB;text-decoration:none;">Privacy Policy</a> &nbsp;&middot;&nbsp; <a href="${esc(ctx.webUrl)}/terms" target="_blank" style="color:#BBBBBB;text-decoration:none;">Terms</a></p>
+<p style="color:#AAAAAA;font-family:${FONT};font-size:12px;line-height:1.7;margin:0;">&copy; ${ctx.year ?? new Date().getUTCFullYear()} Stationly Ltd &nbsp;&middot;&nbsp; London, UK<br><a href="${esc(ctx.webUrl)}/privacy" target="_blank" style="color:#BBBBBB;text-decoration:none;">Privacy Policy</a> &nbsp;&middot;&nbsp; <a href="${esc(ctx.webUrl)}/terms" target="_blank" style="color:#BBBBBB;text-decoration:none;">Terms</a></p>
 </td></tr>
 ${bar('linear-gradient(90deg,#B91C22,#DD2C33 50%,#B91C22)')}
 </table>

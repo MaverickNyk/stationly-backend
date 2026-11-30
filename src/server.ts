@@ -21,6 +21,7 @@ import internalRoutes from './routes/internalRoutes';
 import { StripeWebhookController } from './controllers/stripeWebhookController';
 import { SupportMoneyReturnController } from './controllers/supportMoneyReturnController';
 import { SupportMoneyController } from './controllers/supportMoneyController';
+import { SupportReceiptService } from './services/supportReceipt/supportReceiptService';
 import { attachStationStream } from './services/stationStreamServer';
 import { StationStreamHub } from './services/stationStreamHub';
 import { LineStatusStreamHub } from './services/lineStatusStreamHub';
@@ -666,6 +667,10 @@ server.listen(port, () => {
     NotificationPolicyService.start();
     FeatureFlagService.start();
     AdminDataService.startHourlySync();
+    // Receipts: record when they went live here (first start only), and
+    // retry the ones that failed to send (leader worker, hourly).
+    SupportReceiptService.init();
+    SupportReceiptService.startRetrySweep();
     // Every line by name: the Syncer pushes only CHANGED lines, so a mode can
     // look fresh while most of it has never been heard of.
     LineAlertService.start(mode =>

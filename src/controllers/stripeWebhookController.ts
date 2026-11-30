@@ -28,7 +28,9 @@ import { isStaging } from '../utils/formatters';
  * Stripe retries on any non-2xx for up to ~3 days. So:
  *  - a REJECTED request (bad signature, wrong env, junk) → 400, and we WANT
  *    Stripe to stop retrying it — it will never become valid.
- *  - a HANDLED event (recorded / duplicate / ignored / unattributed) → 200.
+ *  - a HANDLED event (recorded / recorded_web / duplicate / ignored /
+ *    unattributed) → 200. The thank-you receipt is sent in the background
+ *    and never changes this answer (services/supportReceipt).
  *  - an UNEXPECTED failure (Firestore down mid-write) → 500, so Stripe DOES
  *    retry and the contribution lands on a later attempt.
  * The 400s carry no detail — a probe cannot learn which check it tripped.
@@ -86,6 +88,10 @@ export class StripeWebhookController {
 
             if (outcome.status === 'recorded') {
                 return res.status(200).json({ received: true, status: 'recorded' });
+            }
+            if (outcome.status === 'web') {
+                // A website payment, saved (or already saved) to web_donations.
+                return res.status(200).json({ received: true, status: outcome.duplicate ? 'duplicate' : 'recorded_web' });
             }
             if (outcome.status === 'duplicate') {
                 return res.status(200).json({ received: true, status: 'duplicate' });
