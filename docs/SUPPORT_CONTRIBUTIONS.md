@@ -1,5 +1,7 @@
 # Stationly Support & Contributions — Master Full-Stack Reference & Session Record
 
+> **2026-11-28:** how all three rails (App Store, Google Play, Stripe) are stored and how the thank-you receipt is sent is in [`SUPPORT_PAYMENTS_AND_RECEIPTS.md`](SUPPORT_PAYMENTS_AND_RECEIPTS.md). Where this file disagrees about storage or emails, that file is current.
+
 > **Master Reference:** This document unifies and consolidates the full-stack design, backend architecture, mobile client implementation, code review findings, Stripe configuration, and deployment guide for the **Support / Contributions ("Keep Stationly Free")** feature across both `stationly-backend` and `StationlyUI`.
 
 ---

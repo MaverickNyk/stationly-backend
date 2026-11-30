@@ -26,7 +26,12 @@ export type EmailBlock =
     | { id: string; type: 'references'; title?: string; items: Array<{ text: string; url?: string }> }
     | { id: string; type: 'signoff'; name: string; role?: string; text?: string; logo?: boolean; url?: string }
     | { id: string; type: 'divider' }
-    | { id: string; type: 'spacer'; size?: number };
+    | { id: string; type: 'spacer'; size?: number }
+    /**
+     * System emails only (the support receipt). Deliberately NOT in
+     * BLOCK_TYPES, so the studio can neither create nor save one.
+     */
+    | { id: string; type: 'receipt'; title: string; number: string; rows: Array<{ label: string; value: string; mono?: boolean }>; total: { label: string; value: string }; status?: string; note?: string };
 
 export type BlockType = EmailBlock['type'];
 

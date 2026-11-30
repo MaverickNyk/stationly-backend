@@ -1,6 +1,6 @@
 import { db } from '../config/firebase';
 import { AdminMirror } from './adminMirror';
-import { londonMonth, txnSource } from '../services/supportMoneyStatsService';
+import { londonMonth, txnSource, SupportMoneyStatsService } from '../services/supportMoneyStatsService';
 import { toEpochMs } from '../utils/timestamps';
 import { correctedAmount, type AdminUser } from './adminDataService';
 
@@ -353,7 +353,7 @@ export function aggregateUsage(docs: ActivityDoc[], days: number, from: string, 
     };
 }
 
-// ── 4. Support money by month (from support_money_txns) ──────────────────
+// ── 4. Support money by month (from the support_payments ledger) ─────────
 
 export type PayPlatform = 'android' | 'ios' | 'web' | 'app';
 
@@ -449,10 +449,9 @@ export class AdminInsightsService {
     /** Seams for tests. */
     static mirrorReader: (from: string, to: string, uid?: string) => Promise<MirrorRow[]> =
         (from, to, uid) => AdminMirror.activityRows(from, to, uid);
-    static txnReader: (months: string[]) => Promise<Array<Record<string, unknown>>> = async (months) => {
-        const snap = await db.collection('support_money_txns').where('month', 'in', months).get();
-        return snap.docs.map((d) => d.data());
-    };
+    /** Real-money rows of these months, from the ledger (plus legacy rows until the backfill ran). */
+    static txnReader: (months: string[]) => Promise<Array<Record<string, unknown>>> = async (months) =>
+        (await SupportMoneyStatsService.reader(months)) as unknown as Array<Record<string, unknown>>;
 
     /** One account's trail from the local copy. 0 Firestore reads. */
     static async userActivity(uid: string, days: number, now = Date.now()) {

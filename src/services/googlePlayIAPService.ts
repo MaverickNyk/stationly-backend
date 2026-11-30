@@ -3,6 +3,8 @@ import path from 'path';
 import { GoogleAuth } from 'google-auth-library';
 import { UserService } from './userService';
 import { SupportMoneyConfigService } from './supportMoneyConfigService';
+import { SupportReceiptService } from './supportReceipt/supportReceiptService';
+import { paymentEntry, googleKindOf, safePaidAt } from './supportPayments';
 
 /**
  * Google Play in-app purchase verification for the Android support tiers.
@@ -65,12 +67,19 @@ export interface PlayProductPurchase {
     purchaseTimeMillis?: string;
     obfuscatedExternalAccountId?: string;
     purchaseType?: number;
+    /** ISO 3166 country of the buyer (Google's `regionCode`). */
+    regionCode?: string;
 }
 
 /** The two Google calls, behind a seam so the rules can be tested without Google. */
 export interface PlayApi {
     getPurchase(productId: string, token: string): Promise<PlayProductPurchase | null>;
     consume(productId: string, token: string): Promise<void>;
+}
+
+/** Promo code (1) or rewarded (2): the badge is granted, but no money was received. */
+export function isFreePurchase(purchaseType: number | null | undefined): boolean {
+    return purchaseType === 1 || purchaseType === 2;
 }
 
 /** The account binding the Android client puts into `obfuscatedAccountId`. */
@@ -168,23 +177,56 @@ export class GooglePlayIAPService {
         }
 
         const orderId = purchase.orderId || `token_${crypto.createHash('sha256').update(purchaseToken).digest('hex').slice(0, 32)}`;
-        const atMs = Number(purchase.purchaseTimeMillis);
+        // One time for the ledger, the accounting entry and the receipt, so the receipt number agrees everywhere.
+        const paidAtMs = safePaidAt(purchase.purchaseTimeMillis, Date.now());
 
         const outcome = await UserService.recordSupportMoney({
             uid,
             txnId: `google_${orderId}`,
             amountMinor,
             currency: 'GBP',
-            nowMs: Number.isFinite(atMs) && atMs > 0 ? atMs : Date.now(),
-            // purchaseType 0 = license tester: never charged, so never in the
-            // public "supporters have given" figure.
-            countInTotal: purchase.purchaseType !== 0,
+            nowMs: paidAtMs,
+            // Google sets purchaseType only for purchases outside the normal
+            // paid flow (0 license tester, 1 promo code, 2 rewarded): none of
+            // them is money, so their `kind` keeps them out of the monthly total.
+            payment: paymentEntry({
+                txnId: `google_${orderId}`, rail: 'google', kind: googleKindOf(purchase.purchaseType), uid, linkedToAccount: true,
+                amountMinor, currency: 'GBP', chargedMinor: null, chargedCurrency: null, storeRef: orderId, productId,
+                regionCode: purchase.regionCode ?? null,
+                storeEnvironment: purchase.purchaseType === 0 ? 'license_tester' : purchase.purchaseType === 1 ? 'promo' : purchase.purchaseType === 2 ? 'rewarded' : 'purchase',
+                paidAtMs,
+            }),
         });
         if (!outcome.recorded && outcome.reason !== 'duplicate_txn') {
             // No account to credit (deleted mid-purchase). Left unconsumed:
             // Google refunds it after three days, which is the right ending
             // for a payment nobody can be credited for.
             return { ok: false, reason: outcome.reason ?? 'not_recorded' };
+        }
+
+        // Thank-you + receipt, asked on every call (repeats are no-ops; a
+        // purchase from before receipts went live is ignored). It never throws,
+        // so a receipt problem can never leave a purchase unconsumed (Google
+        // refunds those after three days); a claim that could not be written
+        // is made up by the hourly reconcile. Not for a promo code or a reward
+        // (purchaseType 1, 2): no money was received. License testers (0) do
+        // get one, marked as a test. An account with no email leaves a
+        // `skipped` record.
+        if (!isFreePurchase(purchase.purchaseType)) {
+            await SupportReceiptService.request({
+                txnId: `google_${orderId}`,
+                rail: 'google',
+                uid,
+                email: outcome.contact?.email ?? '',
+                name: outcome.contact?.displayName ?? null,
+                amountMinor,
+                currency: 'GBP',
+                paidAtMs,
+                storeRef: orderId,
+                test: purchase.purchaseType === 0,
+                linkedToAccount: true,
+                regionCode: purchase.regionCode ?? null,
+            });
         }
 
         // Consumed even on a duplicate: that is the retry after a consume that

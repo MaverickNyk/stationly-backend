@@ -52,22 +52,27 @@ export interface UsageSnapshot {
 export class EmailUsage {
     private static cache: { at: number; snap: UsageSnapshot } | null = null;
 
-    /** Count `n` transactional emails sent now. Fire-and-forget; never throws. */
-    static record(n: number): void {
-        if (!(n > 0)) return;
+    /**
+     * Count `n` transactional emails sent now. Never throws. Returns the
+     * counter write (it never rejects) for callers that must wait for it,
+     * such as a script about to exit; everyone else ignores it.
+     */
+    static record(n: number): Promise<void> {
+        if (!(n > 0)) return Promise.resolve();
         const inc = admin.firestore.FieldValue.increment(n);
         const at = admin.firestore.FieldValue.serverTimestamp();
         const col = db.collection('email_usage');
-        Promise.all([
+        const write = Promise.all([
             col.doc(`d_${dayKey()}`).set({ count: inc, updatedAt: at }, { merge: true }),
             col.doc(`m_${monthKey()}`).set({ count: inc, updatedAt: at }, { merge: true }),
-        ]).catch((e) => console.warn('[EmailUsage] counter write failed', e?.message || e));
+        ]).then(() => undefined).catch((e) => console.warn('[EmailUsage] counter write failed', e?.message || e));
         if (this.cache) {
             this.cache.snap.usedToday += n;
             this.cache.snap.usedThisMonth += n;
             this.cache.snap.remainingToday = Math.max(0, this.cache.snap.dailyLimit - this.cache.snap.usedToday);
             this.cache.snap.remainingThisMonth = Math.max(0, this.cache.snap.monthlyLimit - this.cache.snap.usedThisMonth);
         }
+        return write;
     }
 
     /** 2 doc reads at most every 30 s. */
