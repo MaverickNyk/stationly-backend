@@ -14,9 +14,9 @@
  *   - the step to step rates that matter: asked → opened the amounts →
  *     tapped an amount → paid
  *
- * and then the payments the server recorded in `support_money_txns` over the
- * same dates, by route. Those are the truth about money; the activity trail is
- * the truth about where people stop.
+ * and then the payments booked in the accounting ledger (`support_payments`)
+ * over the same dates, by route and kind. Those are the truth about money;
+ * the activity trail is the truth about where people stop.
  *
  * Two things to remember when reading it:
  *   - Activity uploads in batches, often overnight, so the last day or two is
@@ -115,27 +115,30 @@ const STEPS = [
         console.log('');
     }
 
-    // Money, from the server's own record of each payment.
-    const txns = await db.collection('support_money_txns')
-        .where('atMs', '>=', Date.parse(`${from}T00:00:00Z`))
-        .where('atMs', '<', Date.parse(`${to}T00:00:00Z`) + 86_400_000)
+    // Money, from the accounting ledger (services/supportPayments.ts). One
+    // range query on paidAtMs (Firestore's automatic single-field index).
+    const txns = await db.collection('support_payments')
+        .where('paidAtMs', '>=', Date.parse(`${from}T00:00:00Z`))
+        .where('paidAtMs', '<', Date.parse(`${to}T00:00:00Z`) + 86_400_000)
         .get();
     const bySource = {};
     for (const t of txns.docs) {
         const r = t.data();
-        const key = `${r.source} ${String(r.currency || 'GBP').toUpperCase()}`;
+        // The route as before: a Stripe payment with no account is the website.
+        const src = r.rail === 'stripe' ? (r.linkedToAccount ? 'stripe' : 'web') : r.rail;
+        const key = `${src} ${r.kind} ${String(r.currency || 'GBP').toUpperCase()}`;
         bySource[key] ??= { n: 0, minor: 0 };
         bySource[key].n++;
         bySource[key].minor += Number(r.amountMinor) || 0;
     }
-    // Real money only: store test purchases and unverified receipts are never
-    // written to support_money_txns. Grouped by currency, never summed across.
-    console.log('── payments recorded by the server');
+    // Real money is kind `paid`; test, promo and unknown are listed apart.
+    // Grouped by currency, never summed across.
+    console.log('── payments in the ledger');
     if (!txns.size) console.log('   none');
-    for (const [key, v] of Object.entries(bySource)) {
-        const [src, cur] = key.split(' ');
+    for (const [key, v] of Object.entries(bySource).sort()) {
+        const [src, kind, cur] = key.split(' ');
         const sym = cur === 'GBP' ? '£' : `${cur} `;
-        console.log(`   ${src.padEnd(8)} ${v.n} payments  ${sym}${(v.minor / 100).toFixed(2)} gross`);
+        console.log(`   ${src.padEnd(8)} ${kind.padEnd(8)} ${v.n} payments  ${sym}${(v.minor / 100).toFixed(2)} gross`);
     }
     process.exit(0);
 })().catch((err) => { console.error(err); process.exit(1); });

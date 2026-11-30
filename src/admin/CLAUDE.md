@@ -75,7 +75,8 @@ Public (mounted in server.ts before `/api/v1`, no key): `GET /api/v1/email-asset
 Everything here serves from the in-memory cache + SQLite slave. The ONLY
 Firestore reads are: `/users?refresh=1` and the hourly sync (changed accounts
 only), `/users?full=1` and `/waitlist?refresh=1` (one collection read each),
-`/support/summary` (that period's support_money_txns rows), the one-time
+`/support/summary` (that period's `support_payments` ledger entries, plus legacy
+`support_money_txns` rows until the backfill has run), the one-time
 activity import, a one-time first load, and a rare single-doc fallback in
 `/users/:uid`. The only Firestore writes are
 live settings (`PUT /flags`, `PUT /notifications/policy`) — the send-history audit log

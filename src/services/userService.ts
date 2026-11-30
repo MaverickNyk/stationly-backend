@@ -1,4 +1,6 @@
 import { SupportMoneyStatsService } from './supportMoneyStatsService';
+import { SupportPayment, PAYMENTS_COLLECTION, paymentDocId, entryToWrite } from './supportPayments';
+import { SupportReceiptService } from './supportReceipt/supportReceiptService';
 import admin from 'firebase-admin';
 import { db, auth } from '../config/firebase';
 import { SubscriptionService } from './subscriptionService';
@@ -235,6 +237,12 @@ export interface RecordSupportMoneyResult {
     reason?: 'duplicate_txn' | 'missing_account';
     /** Lifetime count after this write. 0 when nothing was recorded. */
     count: number;
+    /**
+     * The account's email and display name, read in the same transaction, so
+     * the receipt (services/supportReceipt) costs no extra read. Set whenever
+     * the account exists.
+     */
+    contact?: { email: string | null; displayName: string | null };
 }
 
 /**
@@ -1684,19 +1692,30 @@ export class UserService {
         currency?: string;
         nowMs?: number;
         /**
-         * Does this payment go into the public monthly total? False for store
-         * test purchases (license testers, sandbox) and unverified receipts.
-         * The ledger row is written either way.
+         * The accounting entry (services/supportPayments), written in this same
+         * transaction (see entryToWrite): with a new payment, and on a
+         * duplicate whose entry is missing (a payment from before the ledger).
+         * Its `kind` decides whether the payment counts in the monthly total.
+         * Omitted only for an unsigned Apple payload, which is credited to the
+         * account but never booked.
          */
-        countInTotal?: boolean;
+        payment?: SupportPayment;
     }): Promise<RecordSupportMoneyResult> {
         AdminMirror.markDirty(input.uid);
         const { uid, txnId, amountMinor, currency } = input;
         const now = Number.isFinite(input.nowMs) ? (input.nowMs as number) : Date.now();
         const userRef = this.collection.doc(uid);
+        const paymentRef = input.payment ? db.collection(PAYMENTS_COLLECTION).doc(paymentDocId(input.payment.txnId)) : null;
 
         const outcome = await db.runTransaction(async (tx) => {
+            // Every read before any write (Firestore transactions require it).
             const snap = await tx.get(userRef);
+            const paymentSnap = paymentRef ? await tx.get(paymentRef) : null;
+            const storedEntry = paymentSnap?.exists ? (paymentSnap.data() as Partial<SupportPayment>) : undefined;
+            const writePayment = () => {
+                const entry = paymentRef && input.payment ? entryToWrite(storedEntry, input.payment) : null;
+                if (paymentRef && entry) tx.set(paymentRef, entry);
+            };
             if (!snap.exists) {
                 console.error(`SUPPORT_MONEY: ❌ recordSupportMoney — no account ${uid} (payment for a deleted user, txn ${txnId})`);
                 return { recorded: false as const, reason: 'missing_account' as const, count: 0 };
@@ -1704,10 +1723,16 @@ export class UserService {
 
             const data = snap.data() ?? {};
             const existing = readSupportMoneyEntries(data.supportMoney);
+            const contact = {
+                email: typeof data.email === 'string' && data.email.trim() ? data.email.trim() : null,
+                displayName: typeof data.displayName === 'string' && data.displayName.trim() ? data.displayName.trim() : null,
+            };
 
             if (txnId && existing.some(e => e.txnId === txnId)) {
                 // Already applied — a redelivery the SQLite ledger missed.
-                return { recorded: false as const, reason: 'duplicate_txn' as const, count: existing.length };
+                // Heal a missing accounting entry; never change one.
+                writePayment();
+                return { recorded: false as const, reason: 'duplicate_txn' as const, count: existing.length, contact };
             }
 
             const entry: SupportMoneyEntry = {
@@ -1721,6 +1746,7 @@ export class UserService {
             // array and the served one never disagree about which row is latest.
             const next = [entry, ...existing].slice(0, MAX_SUPPORT_MONEY_ENTRIES);
 
+            writePayment();
             tx.update(userRef, {
                 supportMoney: next,
                 // Same mechanism as every other content write — atomic, no
@@ -1730,21 +1756,13 @@ export class UserService {
                 updatedAt: new Date().toISOString(),
             });
 
-            return { recorded: true as const, reason: undefined, count: next.length };
+            return { recorded: true as const, reason: undefined, count: next.length, contact };
         });
 
-        if (outcome.recorded && input.countInTotal !== false) {
-            // The month's running total for the "running costs" line. After the
-            // ledger write, never instead of it, and never awaited: see
-            // SupportMoneyStatsService for why a failure there is only logged.
-            // The catch is belt and braces: an unhandled rejection here would
-            // take the worker down.
-            SupportMoneyStatsService.recordTxn({
-                txnId,
-                amountMinor: Number(amountMinor) || 0,
-                currency: currency || 'GBP',
-                atMs: now,
-            }).catch(err => console.warn('SUPPORT_MONEY: ⚠️ monthly total not updated:', err?.message ?? err));
+        if (outcome.recorded && input.payment?.kind === 'paid') {
+            // The monthly total is summed from the ledger entry just written
+            // (SupportMoneyStatsService); this only says "re-sum".
+            SupportMoneyStatsService.markStale();
         }
         if (outcome.recorded) {
             // Reuse the `profile` reason: the client already responds to it with
@@ -1754,7 +1772,7 @@ export class UserService {
             this.afterContentWrite(uid, 'profile');
         }
 
-        return { recorded: outcome.recorded, reason: outcome.reason, count: outcome.count };
+        return { recorded: outcome.recorded, reason: outcome.reason, count: outcome.count, contact: (outcome as any).contact };
     }
 
     /**
@@ -1963,6 +1981,13 @@ export class UserService {
 
         // Delete Firestore document
         await userRef.delete();
+
+        // Clear the payer's email and name from their support receipts. The
+        // payment's accounting entry (support_payments) holds no contact
+        // details and stays, as payment records must. Best effort: a failure
+        // here must not fail the deletion; it is logged for a manual retry.
+        await SupportReceiptService.forgetPayer(uid).catch((err) =>
+            console.error(`USER: ⚠️ receipt details not cleared for deleted account ${uid}:`, err?.message ?? err));
 
         // Delete Firebase Auth user via Admin SDK
         try {
