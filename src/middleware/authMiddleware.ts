@@ -139,7 +139,10 @@ export class AuthMiddleware {
             (req as any).user = {
                 uid: decodedToken.uid,
                 email: decodedToken.email,
-                emailVerified: decodedToken.email_verified === true
+                emailVerified: decodedToken.email_verified === true,
+                // "password", "google.com", "apple.com"... Lets the profile sync
+                // double-check a stale "not verified" for email accounts only.
+                signInProvider: (decodedToken as any).firebase?.sign_in_provider,
             };
             
             // Reject any attempt to act on a DIFFERENT user's id than the one

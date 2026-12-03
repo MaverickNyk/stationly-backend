@@ -1,6 +1,7 @@
 import { getBaseUrl, getWebUrl, isStaging } from '../utils/formatters';
 import { assetUrl } from './assetVersionService';
 import { WhatsNewService } from './whatsNewService';
+import { ReviewAskService } from './reviewAskService';
 import { SupportMoneyConfigService } from './supportMoneyConfigService';
 import { FeatureFlagService } from './featureFlagService';
 import { NotificationPolicyService } from './notificationPolicyService';
@@ -1109,8 +1110,11 @@ export class SduiService {
                 // shape and `show` switch as the widget/dream promos above.
                 // All owned by SupportMoneyConfigService; `SUPPORT_MONEY_*_ENABLED` gates it per platform.
                 ...SupportMoneyConfigService.homeConfigKeys(platform),
-                // The one-time "What's new" screen after the Android v1 update.
-                ...WhatsNewService.homeConfigKeys(),
+                // The one-time "What's new" screen after an update: Android v1 to
+                // 2.0, and iPhone 1.x to 1.2 (its own copy, by platform).
+                ...WhatsNewService.homeConfigKeys(process.env, platform),
+                // The store rating prompt (I12-09): iOS 1.2+, off elsewhere.
+                ...ReviewAskService.homeConfigKeys(platform),
             }
         };
     }
