@@ -1,4 +1,5 @@
 import { LocalDbService } from './localDbService';
+import { StationStreamHub } from './stationStreamHub';
 
 /**
  * Which stations are closed, as the Syncer tells us: it asks TfL, decides and
@@ -64,11 +65,42 @@ export class StationStatusService {
         await this.look(p.group, now, true);
         const before = this.states[p.group];
         if (at <= before.at) return false;
+        // What the watched stops of this group said BEFORE, to stream only changes.
+        const watched = StationStreamHub.subscribedIds().filter(id => groupOf(id) === p.group);
+        const said = new Map(watched.map(id => [id, this.fingerprint(p.group, id, now)] as const));
         this.states[p.group] = this.read({ ...p, at });
         await this.keep(p.group, { ...p, at });
         await this.log(at, before, this.states[p.group]);
         await this.purge(now);
+        this.stream(p.group, said, now);
         return true;
+    }
+
+    /** What a board would be told about [id] now, as a comparable string. */
+    private static fingerprint(group: Group, id: string, now: number): string {
+        if (!this.states[group].known || !this.fresh(group, now)) return 'unknown';
+        return JSON.stringify(this.current(group, now).filter(n => n.id === id));
+    }
+
+    /**
+     * Stream every watched stop whose answer changed (I12-13): the live path for
+     * an iPhone, which has no FCM topic. Only a stop we can answer for: an
+     * unknown one is left as the app has it, exactly as REST leaves it.
+     * Never throws: a failed send must not fail the Syncer's post.
+     */
+    private static stream(group: Group, said: Map<string, string>, now: number): void {
+        try {
+            if (!this.states[group].known || !this.fresh(group, now)) return;
+            for (const [id, before] of said) {
+                if (this.fingerprint(group, id, now) === before) continue;
+                StationStreamHub.sendStationStatus(id, {
+                    known: { [id]: this.states[group].at },
+                    notices: this.current(group, now).filter(n => n.id === id),
+                });
+            }
+        } catch (e: any) {
+            console.warn('STATION_STATUS: stream failed', e?.message);
+        }
     }
 
     private static read(p: StationStatusPost): State {

@@ -1322,28 +1322,31 @@ test('review ask: env moves the switch and the numbers; bad numbers fall back', 
     assert.strictEqual(ReviewAskService.homeConfigKeys('android', { REVIEW_ASK_EVERY_DAYS: '0' })['home.promo.review.every_days'], '60');
 });
 
-test('support reach: the on-open ask is served to Android only by default, never to iOS', async () => {
-    // iOS 1.1 in the App Store has no code that reads these keys, and a future
-    // iOS build must not start asking on open just because it learned to read
-    // them. Only the platforms the operator names get `true`.
+test('support reach: the on-open ask is served to Android and iOS by default (iOS 1.2+ reads it; 1.1 has no code for it)', async () => {
+    // Owner, 2026-11-30: iOS 1.2 gets the same prompts as Android 2.0. Safe for
+    // the live iOS 1.1, which has no code that reads these keys. Unknown or
+    // unnamed clients (the website, old builds) still never get it.
     await withEnvVars({
         SUPPORT_MONEY_ASK_ON_OPEN_PLATFORMS: undefined,
         SUPPORT_MONEY_ASK_MIN_DAYS: undefined,
         SUPPORT_MONEY_ASK_EVERY_DAYS: undefined,
     }, () => {
         assert.strictEqual(SupportMoneyConfigService.homeConfigKeys('android')['home.promo.support_money.ask_on_open'], 'true');
-        assert.strictEqual(SupportMoneyConfigService.homeConfigKeys('ios')['home.promo.support_money.ask_on_open'], 'false');
+        assert.strictEqual(SupportMoneyConfigService.homeConfigKeys('ios')['home.promo.support_money.ask_on_open'], 'true');
         assert.strictEqual(SupportMoneyConfigService.homeConfigKeys('unknown')['home.promo.support_money.ask_on_open'], 'false');
         assert.strictEqual(SupportMoneyConfigService.homeConfigKeys(undefined)['home.promo.support_money.ask_on_open'], 'false');
         assert.strictEqual(SupportMoneyConfigService.homeConfigKeys('android')['home.promo.support_money.ask_min_days'], '2');
-        assert.strictEqual(SupportMoneyConfigService.homeConfigKeys('android')['home.promo.support_money.ask_every_days'], '2');
+        assert.strictEqual(SupportMoneyConfigService.homeConfigKeys('ios')['home.promo.support_money.ask_every_days'], '2');
     });
     await withEnvVars({ SUPPORT_MONEY_ASK_ON_OPEN_PLATFORMS: 'none' }, () => {
         assert.strictEqual(SupportMoneyConfigService.homeConfigKeys('android')['home.promo.support_money.ask_on_open'], 'false');
+        assert.strictEqual(SupportMoneyConfigService.homeConfigKeys('ios')['home.promo.support_money.ask_on_open'], 'false');
     });
-    await withEnvVars({ SUPPORT_MONEY_ASK_ON_OPEN_PLATFORMS: 'android, ios' }, () => {
-        assert.strictEqual(SupportMoneyConfigService.homeConfigKeys('ios')['home.promo.support_money.ask_on_open'], 'true');
+    await withEnvVars({ SUPPORT_MONEY_ASK_ON_OPEN_PLATFORMS: 'android' }, () => {
+        assert.strictEqual(SupportMoneyConfigService.homeConfigKeys('ios')['home.promo.support_money.ask_on_open'], 'false', 'the switch still turns iOS off');
     });
+    const defaults = require('fs').readFileSync('.env.defaults', 'utf8');
+    assert.match(defaults, /^SUPPORT_MONEY_ASK_ON_OPEN_PLATFORMS=android,ios$/m, '.env.defaults agrees with the code default');
 });
 
 test('support reach: the running costs line is off until a monthly cost is set', async () => {
@@ -1504,6 +1507,46 @@ test('google play: a refused call is logged without the purchase token', async (
     assert.strictEqual(line, 'HTTP 401 permissionDenied insufficient permissions');
     assert.ok(!line.includes('SECRET_TOKEN_123'));
     assert.ok(!describePlayError(new Error('GET .../tokens/SECRET_TOKEN_123 failed')).includes('SECRET_TOKEN_123'));
+});
+
+test('profile sync I12-12: a stale "not verified" token is checked against Firebase Auth, for email accounts only', async () => {
+    const { UserController } = await import('../controllers/userController');
+    const calls: string[] = [];
+    const auth = (verified: boolean | Error) => async (uid: string) => { calls.push(uid); if (verified instanceof Error) throw verified; return { emailVerified: verified }; };
+    assert.strictEqual(await UserController.verifiedNow({ uid: 'a', emailVerified: true, signInProvider: 'password' }, auth(false)), true, 'the token saying yes is enough');
+    assert.strictEqual(calls.length, 0, 'and costs no lookup');
+    assert.strictEqual(await UserController.verifiedNow({ uid: 'a', emailVerified: false, signInProvider: 'password' }, auth(true)), true, 'stale token, verified record: verified');
+    assert.strictEqual(await UserController.verifiedNow({ uid: 'a', emailVerified: false, signInProvider: 'password' }, auth(false)), false);
+    assert.strictEqual(await UserController.verifiedNow({ uid: 'a', emailVerified: false, signInProvider: 'password' }, auth(new Error('down'))), false, 'a failed lookup keeps the token');
+    calls.length = 0;
+    assert.strictEqual(await UserController.verifiedNow({ uid: 'a', emailVerified: false, signInProvider: 'google.com' }, auth(true)), false, 'never for other providers');
+    assert.strictEqual(await UserController.verifiedNow(undefined, auth(true)), false);
+    assert.strictEqual(calls.length, 0, 'no lookup for those');
+});
+
+test('review ask I12-09: on for iOS only, thresholds served, a bad value falls back', async () => {
+    const { ReviewAskService: R } = await import('../services/reviewAskService');
+    assert.deepStrictEqual(R.homeConfigKeys('ios', {}), { 'review.ask.enabled': 'true', 'review.ask.min_days': '3', 'review.ask.every_days': '120' });
+    for (const p of ['android', 'web', undefined]) assert.strictEqual(R.homeConfigKeys(p, {})['review.ask.enabled'], 'false', String(p));
+    assert.strictEqual(R.homeConfigKeys('ios', { REVIEW_ASK_IOS_ENABLED: 'false' })['review.ask.enabled'], 'false');
+    assert.strictEqual(R.homeConfigKeys('ios', { REVIEW_ASK_MIN_DAYS: '5', REVIEW_ASK_EVERY_DAYS: 'x' })['review.ask.min_days'], '5');
+    assert.strictEqual(R.homeConfigKeys('ios', { REVIEW_ASK_EVERY_DAYS: '-3' })['review.ask.every_days'], '120');
+});
+
+test('whats new: Android copy is unchanged by the platform split; iPhone gets its own, house rules hold', () => {
+    const plain = WhatsNewService.homeConfigKeys({});
+    assert.deepStrictEqual(WhatsNewService.homeConfigKeys({}, 'android'), plain, 'Android 2.0 sees exactly what it saw before');
+    assert.deepStrictEqual(WhatsNewService.homeConfigKeys({}, undefined), plain);
+    const ios = WhatsNewService.homeConfigKeys({}, 'ios');
+    assert.deepStrictEqual(Object.keys(ios).sort(), Object.keys(plain).sort(), 'same keys: one shared screen reads both');
+    assert.notStrictEqual(ios['whats_new.v2.items.json'], plain['whats_new.v2.items.json']);
+    const iosItems = JSON.parse(ios['whats_new.v2.items.json']);
+    assert.ok(!iosItems.some((i: any) => /four stations|widget for each/i.test(i.title)), 'nothing an iPhone already had in 1.1');
+    for (const v of Object.values(ios)) {
+        assert.ok(!/[\u2013\u2014]/.test(v) && !/donat|coffee/i.test(v), `house rules: ${v}`);
+    }
+    assert.strictEqual(WhatsNewService.homeConfigKeys({ WHATS_NEW_IOS_ENABLED: 'false' }, 'ios')['whats_new.v2.show'], 'false');
+    assert.strictEqual(WhatsNewService.homeConfigKeys({ WHATS_NEW_IOS_ENABLED: 'false' }, 'android')['whats_new.v2.show'], 'true', 'the iOS switch never touches Android');
 });
 
 test("support reach: What's new follows the voice rules and parses", () => {
@@ -1715,6 +1758,22 @@ test('support view: a contribution inside the window is an active supporter', ()
     assert.strictEqual(view.entries[0].txnId, 'cs_1');
 });
 
+test('support view: activeUntilMs is the end of the window while active, 0 otherwise', () => {
+    // What lets the app keep a supporter's badge through a failed request
+    // without ever showing it past the server's own end (the app shows a
+    // remembered answer only while now < activeUntilMs).
+    const now = 2_000_000_000_000;
+    const at = now - 86_400_000;
+    const active = projectSupportMoneyForClient(
+        [{ txnId: 'cs_1', atMs: at, amountMinor: 800, currency: 'GBP' }], now, WINDOW);
+    assert.strictEqual(active.activeUntilMs, at + WINDOW);
+    const lapsed = projectSupportMoneyForClient(
+        [{ txnId: 'cs_1', atMs: now - WINDOW, amountMinor: 800, currency: 'GBP' }], now, WINDOW);
+    assert.strictEqual(lapsed.isActiveSupporter, false);
+    assert.strictEqual(lapsed.activeUntilMs, 0, 'no end to remember for a badge that is not showing');
+    assert.strictEqual(projectSupportMoneyForClient(undefined, now, WINDOW).activeUntilMs, 0, 'never contributed');
+});
+
 test('support view: the badge lapses on its own the instant the window passes', () => {
     const now = 2_000_000_000_000;
     const rows = [{ txnId: 'cs_1', atMs: now - WINDOW, amountMinor: 800, currency: 'GBP' }];
@@ -1758,7 +1817,7 @@ test('support view: the badge window can only move FORWARD, structurally', () =>
 
 test('support view: an absent, empty, or malformed record is a well-formed non-supporter', () => {
     const now = Date.now();
-    const none = { isActiveSupporter: false, count: 0, entries: [] };
+    const none = { isActiveSupporter: false, activeUntilMs: 0, count: 0, entries: [] };
     assert.deepStrictEqual(projectSupportMoneyForClient(undefined, now, WINDOW), none);
     assert.deepStrictEqual(projectSupportMoneyForClient([], now, WINDOW), none);
     // Never a fabricated £0 row: a sentinel would be a lie in the data, and
@@ -2657,6 +2716,36 @@ test('payments ledger: the Stripe webhook hands over a full entry whose receipt 
 });
 
 // ─── APPLE IAP: AppleIAPService ──────────────────────────────────────────────
+
+/** A StoreKit-shaped JWS whose payload is [claims]. The signature part is junk: only a verifier decides. */
+function appleJws(claims: Record<string, unknown>): string {
+    return 'header.' + Buffer.from(JSON.stringify(claims)).toString('base64url') + '.sig';
+}
+
+/**
+ * Run [body] with Apple's verifiers replaced, as a PRODUCTION server has them
+ * (Production + Sandbox) unless [envs] says otherwise. Each "verifies" any
+ * payload as [decoded], or runs [decoded] if it is a function (to throw).
+ */
+async function withVerifiedApple(
+    decoded: Record<string, unknown> | (() => Promise<any>),
+    body: () => Promise<void>,
+    envs?: string[],
+): Promise<void> {
+    const { AppleIAPService, acceptedEnvironments } = await import('../services/appleIAPService');
+    const anyA = AppleIAPService as any;
+    const saved = { verifiers: anyA.verifiers, init: anyA.isInitialized };
+    const fake = { verifyAndDecodeTransaction: typeof decoded === 'function' ? decoded : async () => decoded };
+    const list = envs ?? acceptedEnvironments(false);
+    AppleIAPService.setVerifiersForTest(new Map(list.map(e => [e as any, fake])));
+    try { await body(); } finally { anyA.verifiers = saved.verifiers; anyA.isInitialized = saved.init; }
+}
+
+const APPLE_T8 = {
+    bundleId: 'com.stationly.mobile', productId: 'uk.co.stationly.support.t8', transactionId: '987654321',
+    originalTransactionId: '987654321', purchaseDate: 1700000000000, currency: 'GBP', environment: 'Production',
+};
+
 test('apple iap: rejects missing uid or missing payload', async () => {
     const { AppleIAPService } = await import('../services/appleIAPService');
     const r1 = await AppleIAPService.verifyAndRecord('', 'payload');
@@ -2666,53 +2755,190 @@ test('apple iap: rejects missing uid or missing payload', async () => {
     const r2 = await AppleIAPService.verifyAndRecord('u', '');
     assert.strictEqual(r2.ok, false);
     assert.strictEqual(r2.reason, 'missing_signed_payload');
+    assert.strictEqual(r2.final, true);
 });
 
-test('apple iap: rejects invalid bundle id or unknown product id', async () => {
+test('apple iap: rejects invalid bundle id or unknown product id (final: sending again never helps)', async () => {
     const { AppleIAPService } = await import('../services/appleIAPService');
-    const fakePayloadWrongBundle = 'header.' + Buffer.from(JSON.stringify({
-        bundleId: 'com.other.app',
-        productId: 'uk.co.stationly.support.t4',
-        transactionId: '1001',
-    })).toString('base64url') + '.sig';
-
-    const r1 = await AppleIAPService.verifyAndRecord('u', fakePayloadWrongBundle);
-    assert.strictEqual(r1.ok, false);
-    assert.strictEqual(r1.reason, 'bundle_id_mismatch');
-
-    const fakePayloadWrongProduct = 'header.' + Buffer.from(JSON.stringify({
-        bundleId: 'com.stationly.mobile',
-        productId: 'com.something.else',
-        transactionId: '1002',
-    })).toString('base64url') + '.sig';
-
-    const r2 = await AppleIAPService.verifyAndRecord('u', fakePayloadWrongProduct);
-    assert.strictEqual(r2.ok, false);
-    assert.strictEqual(r2.reason, 'unknown_product_id');
+    const wrongBundle = { ...APPLE_T8, bundleId: 'com.other.app' };
+    await withVerifiedApple(wrongBundle, async () => {
+        const r = await AppleIAPService.verifyAndRecord('u', appleJws(wrongBundle));
+        assert.strictEqual(r.reason, 'bundle_id_mismatch');
+        assert.strictEqual(r.final, true);
+    });
+    const wrongProduct = { ...APPLE_T8, productId: 'com.something.else' };
+    await withVerifiedApple(wrongProduct, async () => {
+        const r = await AppleIAPService.verifyAndRecord('u', appleJws(wrongProduct));
+        assert.strictEqual(r.reason, 'unknown_product_id');
+        assert.strictEqual(r.final, true);
+    });
+    const r3 = await AppleIAPService.verifyAndRecord('u', 'not-a-jws');
+    assert.strictEqual(r3.reason, 'invalid_jws_payload');
+    assert.strictEqual(r3.final, true);
 });
 
 test('apple iap: records verified transaction and credits user', async () => {
     const { AppleIAPService } = await import('../services/appleIAPService');
-    const purchaseDate = Date.now();
-    const token = 'header.' + Buffer.from(JSON.stringify({
-        bundleId: 'com.stationly.mobile',
-        productId: 'uk.co.stationly.support.t8',
-        transactionId: '987654321',
-        originalTransactionId: '987654321',
-        purchaseDate,
-        currency: 'GBP',
-    })).toString('base64url') + '.sig';
+    await withVerifiedApple(APPLE_T8, () => withReceiptSpy(async () => {
+        await withSupportMoneyUserDoc({ stateRev: 1 }, async written => {
+            const r = await AppleIAPService.verifyAndRecord('u', appleJws(APPLE_T8));
+            assert.strictEqual(r.ok, true);
+            assert.strictEqual(r.transactionId, '987654321');
+            assert.strictEqual(r.amountMinor, 800);
+            assert.strictEqual(r.recorded, true, 'first time: the app shows the thank-you');
+            assert.strictEqual(written.length, 1);
+            const patch: any = written[0];
+            assert.strictEqual(patch.supportMoney[0].txnId, 'apple_987654321');
+            assert.strictEqual(patch.supportMoney[0].amountMinor, 800);
+        });
+    }));
+});
 
-    await withSupportMoneyUserDoc({ stateRev: 1 }, async written => {
-        const r = await AppleIAPService.verifyAndRecord('u', token);
-        assert.strictEqual(r.ok, true);
-        assert.strictEqual(r.transactionId, '987654321');
-        assert.strictEqual(r.amountMinor, 800);
-        assert.strictEqual(written.length, 1);
-        const patch: any = written[0];
-        assert.strictEqual(patch.supportMoney[0].txnId, 'apple_987654321');
-        assert.strictEqual(patch.supportMoney[0].amountMinor, 800);
+test('apple iap I12-02: an unsigned (forged) payload is refused, nothing credited, nothing booked, no email', async () => {
+    const { AppleIAPService } = await import('../services/appleIAPService');
+    const { VerificationException, VerificationStatus } = await import('@apple/app-store-server-library');
+    const fail = async () => { throw new VerificationException(VerificationStatus.VERIFICATION_FAILURE); };
+    await withVerifiedApple(fail, () => withRecordSupportMoneySpy(
+        async () => ({ recorded: true, count: 1, contact: { email: 'victim@example.com', displayName: null } } as any),
+        calls => withReceiptSpy(async issued => {
+            const r = await AppleIAPService.verifyAndRecord('u', appleJws(APPLE_T8));
+            assert.strictEqual(r.ok, false);
+            assert.strictEqual(r.reason, 'signature_unverified');
+            assert.notStrictEqual(r.final, true, 'not final: a broken cert setup on our side looks the same, and finishing would lose a real payment');
+            assert.strictEqual(calls.length, 0, 'never reaches the account');
+            assert.strictEqual(issued.length, 0);
+        })));
+});
+
+test('apple iap I12-02: environments. Production server takes Production + Sandbox (App Review), never Xcode; staging takes Sandbox + Xcode', async () => {
+    const { AppleIAPService, acceptedEnvironments, isStagingServer } = await import('../services/appleIAPService');
+    assert.deepStrictEqual(acceptedEnvironments(false), ['Production', 'Sandbox']);
+    assert.deepStrictEqual(acceptedEnvironments(true), ['Sandbox', 'Xcode']);
+    assert.strictEqual(isStagingServer({} as any), false, 'unset is production, the safe direction');
+    assert.strictEqual(isStagingServer({ APP_ENV: 'staging' } as any), true);
+
+    const xcode = { ...APPLE_T8, environment: 'Xcode' };
+    await withVerifiedApple(xcode, () => withRecordSupportMoneySpy(async () => ({ recorded: true, count: 1 } as any), async calls => {
+        const r = await AppleIAPService.verifyAndRecord('u', appleJws(xcode));
+        assert.strictEqual(r.reason, 'environment_not_accepted');
+        assert.strictEqual(r.final, true);
+        assert.strictEqual(calls.length, 0);
+    }));
+    const sandbox = { ...APPLE_T8, environment: 'Sandbox' };
+    await withVerifiedApple(sandbox, () => withReceiptSpy(() => withRecordSupportMoneySpy(async () => ({ recorded: true, count: 1, contact: { email: null, displayName: null } } as any), async calls => {
+        const r = await AppleIAPService.verifyAndRecord('u', appleJws(sandbox));
+        assert.strictEqual(r.ok, true, 'App Review and TestFlight purchases still work in production');
+        assert.strictEqual(calls[0].payment.kind, 'test', 'and never count in the public total');
+    })));
+});
+
+test('apple iap I12-02: no verifier, or Apple unreachable, is retryable (503), never credited unchecked', async () => {
+    const { AppleIAPService } = await import('../services/appleIAPService');
+    const { VerificationException, VerificationStatus } = await import('@apple/app-store-server-library');
+    await withVerifiedApple(APPLE_T8, async () => {
+        const r = await AppleIAPService.verifyAndRecord('u', appleJws(APPLE_T8));
+        assert.strictEqual(r.reason, 'verifier_unavailable');
+        assert.strictEqual(r.retryable, true);
+    }, []);
+    const retry = async () => { throw new VerificationException(VerificationStatus.RETRYABLE_VERIFICATION_FAILURE); };
+    await withVerifiedApple(retry, async () => {
+        const r = await AppleIAPService.verifyAndRecord('u', appleJws(APPLE_T8));
+        assert.strictEqual(r.reason, 'verification_retryable');
+        assert.strictEqual(r.retryable, true);
     });
+});
+
+test('apple iap I12-02: a purchase stamped with an appAccountToken is credited only to that account', async () => {
+    const { AppleIAPService, appleAccountToken } = await import('../services/appleIAPService');
+    // Lockstep with iOS StoreKitManager.appAccountToken(for:): first 128 bits of SHA-256(uid) as a UUID.
+    assert.strictEqual(appleAccountToken('uid_a'), (() => {
+        const h = require('crypto').createHash('sha256').update('uid_a').digest('hex');
+        return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20, 32)}`;
+    })());
+    assert.match(appleAccountToken('x'), /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
+    const stamped = { ...APPLE_T8, appAccountToken: appleAccountToken('uid_a').toUpperCase() };
+    await withVerifiedApple(stamped, () => withReceiptSpy(() => withRecordSupportMoneySpy(async () => ({ recorded: true, count: 1, contact: { email: null, displayName: null } } as any), async calls => {
+        const other = await AppleIAPService.verifyAndRecord('uid_b', appleJws(stamped));
+        assert.strictEqual(other.reason, 'account_mismatch');
+        assert.notStrictEqual(other.final, true, 'kept on the device for the account that bought it');
+        assert.strictEqual(calls.length, 0);
+        const own = await AppleIAPService.verifyAndRecord('uid_a', appleJws(stamped));
+        assert.strictEqual(own.ok, true, 'case does not matter');
+        assert.strictEqual(calls[0].uid, 'uid_a');
+    })));
+});
+
+test('apple iap I12-02: a transaction already booked to another account is not credited again (final)', async () => {
+    const { AppleIAPService } = await import('../services/appleIAPService');
+    await withVerifiedApple(APPLE_T8, () => withReceiptSpy(async issued => {
+        await withRecordSupportMoneySpy(async () => ({ recorded: false, reason: 'claimed_by_other', count: 0 } as any), async () => {
+            const r = await AppleIAPService.verifyAndRecord('uid_b', appleJws(APPLE_T8));
+            assert.strictEqual(r.ok, false);
+            assert.strictEqual(r.reason, 'claimed_by_other');
+            assert.strictEqual(r.final, true);
+            assert.strictEqual(issued.length, 0, 'no receipt for a replay');
+        });
+    }));
+});
+
+test('recordSupportMoney: a payment booked to account A is never credited to account B (any rail)', async () => {
+    const { claimedByOther } = await import('../services/supportPayments');
+    const booked = entry({ txnId: 'apple_42', rail: 'apple', uid: 'uid_a' });
+    assert.strictEqual(claimedByOther(undefined, 'uid_b'), false);
+    assert.strictEqual(claimedByOther(booked, 'uid_a'), false, 'the owner may present it again');
+    assert.strictEqual(claimedByOther(booked, 'uid_b'), true);
+    assert.strictEqual(claimedByOther({ ...booked, kind: 'unknown' } as any, 'uid_b'), false, 'a placeholder names no owner');
+    assert.strictEqual(claimedByOther({ ...booked, uid: null, linkedToAccount: false } as any, 'uid_b'), false, 'booked unlinked: the first real account may take it');
+    await withFakeTx({ 'users/uid_b': { supportMoney: [] }, [`${PAYMENTS_COLLECTION}/apple_42`]: booked }, async writes => {
+        const r = await UserService.recordSupportMoney({ uid: 'uid_b', txnId: 'apple_42', amountMinor: 800, nowMs: PAID_AT, payment: entry({ txnId: 'apple_42', rail: 'apple', uid: 'uid_b' }) });
+        assert.strictEqual(r.recorded, false);
+        assert.strictEqual(r.reason, 'claimed_by_other');
+        assert.strictEqual(writes.length, 0, 'neither the account nor the ledger is touched');
+    });
+});
+
+test('verify-iap route I12-02: needs the user token and a rate limit, like verify-play', async () => {
+    const router = (await import('../routes/apiRoutes')).default as any;
+    const { AuthMiddleware } = await import('../middleware/authMiddleware');
+    const { RateLimitMiddleware } = await import('../middleware/rateLimitMiddleware');
+    const layer = router.stack.find((l: any) => l.route?.path === '/support-money/verify-iap');
+    assert.ok(layer, 'route exists');
+    const handles = layer.route.stack.map((s: any) => s.handle);
+    assert.strictEqual(handles[0], AuthMiddleware.validateUserToken, 'token checked first');
+    assert.ok(handles.includes(RateLimitMiddleware.strict), 'rate limited');
+});
+
+test('verify-iap controller I12-02: credits the token\'s account, ignores a body uid, maps refusals to 400/503 with final', async () => {
+    const { SupportMoneyController } = await import('../controllers/supportMoneyController');
+    const { AppleIAPService } = await import('../services/appleIAPService');
+    const call = async (req: any) => {
+        const out: any = { status: 200 };
+        const res: any = { status(c: number) { out.status = c; return res; }, json(b: any) { out.body = b; return res; } };
+        await SupportMoneyController.verifyIAP(req, res);
+        return out;
+    };
+    const anyA = AppleIAPService as any;
+    const saved = anyA.verifyAndRecord;
+    const seen: string[] = [];
+    try {
+        anyA.verifyAndRecord = async (uid: string) => { seen.push(uid); return { ok: true }; };
+        assert.strictEqual((await call({ body: { uid: 'B', signedPayload: 'x' } })).status, 401, 'no token, no account');
+        assert.strictEqual(seen.length, 0);
+        assert.strictEqual((await call({ user: { uid: 'A' }, body: { uid: 'B', signedPayload: 'x' } })).status, 200);
+        assert.deepStrictEqual(seen, ['A'], 'the token\'s account, never the body\'s');
+
+        anyA.verifyAndRecord = async () => ({ ok: false, reason: 'unknown_product_id', final: true });
+        const refused = await call({ user: { uid: 'A' }, body: { signedPayload: 'x' } });
+        assert.strictEqual(refused.status, 400);
+        assert.strictEqual(refused.body.final, true);
+        assert.strictEqual(refused.body.reason, 'unknown_product_id');
+
+        anyA.verifyAndRecord = async () => ({ ok: false, reason: 'signature_unverified' });
+        assert.strictEqual((await call({ user: { uid: 'A' }, body: { signedPayload: 'x' } })).body.final, false);
+
+        anyA.verifyAndRecord = async () => ({ ok: false, reason: 'verifier_unavailable', retryable: true });
+        assert.strictEqual((await call({ user: { uid: 'A' }, body: { signedPayload: 'x' } })).status, 503);
+    } finally { anyA.verifyAndRecord = saved; }
 });
 
 
@@ -5122,19 +5348,6 @@ test('payments ledger: Google hands over its order, kind, country and a receipt 
         })));
 });
 
-test('payments ledger: an unsigned Apple payload never writes the ledger (it could claim any transaction id)', async () => {
-    const { AppleIAPService } = await import('../services/appleIAPService');
-    const token = 'header.' + Buffer.from(JSON.stringify({
-        bundleId: 'com.stationly.mobile', productId: 'uk.co.stationly.support.t4', transactionId: '777', originalTransactionId: '777',
-        purchaseDate: 1700000000000, currency: 'EUR', price: 4990, environment: 'Production',
-    })).toString('base64url') + '.sig';
-    await withRecordSupportMoneySpy(async () => ({ recorded: true, count: 1, contact: { email: null, displayName: null } } as any), async calls => {
-        const r = await AppleIAPService.verifyAndRecord('u', token);
-        assert.strictEqual(r.ok, true, 'still credited as before (I12-02 closes that)');
-        assert.strictEqual(calls[0].payment, undefined, 'no accounting entry from an unsigned payload');
-    });
-});
-
 test('payments ledger: a vouched-for payment replaces a placeholder entry; nothing else is ever overwritten', async () => {
     const { entryToWrite } = await import('../services/supportPayments');
     const real = entry({ kind: 'paid', uid: 'buyer' });
@@ -5170,25 +5383,16 @@ test('google play: a broken receipt system NEVER blocks the consume (Google refu
         })));
 });
 
-/** Run [body] with Apple's verifier replaced: every payload "verifies" as [decoded]. */
-async function withVerifiedApple(decoded: Record<string, unknown>, body: () => Promise<void>): Promise<void> {
-    const { AppleIAPService } = await import('../services/appleIAPService');
-    const anyA = AppleIAPService as any;
-    const saved = { verifier: anyA.verifier, init: anyA.isInitialized };
-    anyA.verifier = { verifyAndDecodeTransaction: async () => decoded };
-    anyA.isInitialized = true;
-    try { await body(); } finally { anyA.verifier = saved.verifier; anyA.isInitialized = saved.init; }
-}
-
 test('apple iap: a SIGNED payment is booked, receipted with what Apple charged, and asked again on a repeat', async () => {
     const { AppleIAPService } = await import('../services/appleIAPService');
     const decoded = {
         bundleId: 'com.stationly.mobile', productId: 'uk.co.stationly.support.t4', transactionId: '888', originalTransactionId: '888',
         purchaseDate: 1700000000000, currency: 'EUR', price: 4990, environment: 'Production',
     };
+    const signed = appleJws(decoded);
     await withVerifiedApple(decoded, () => withReceiptSpy(async issued => {
         await withRecordSupportMoneySpy(async () => ({ recorded: true, count: 1, contact: { email: 'a@example.com', displayName: 'Ana B' } } as any), async calls => {
-            await AppleIAPService.verifyAndRecord('u', 'signed.jws.payload');
+            await AppleIAPService.verifyAndRecord('u', signed);
             const p = calls[0].payment;
             assert.strictEqual(p.kind, 'paid');
             assert.strictEqual(p.amountMinor, 400, 'our tier price on the books');
@@ -5200,17 +5404,17 @@ test('apple iap: a SIGNED payment is booked, receipted with what Apple charged, 
             assert.strictEqual(p.receiptNumber, buildReceipt(issued[0]).number);
         });
         await withRecordSupportMoneySpy(async () => ({ recorded: false, reason: 'duplicate_txn', count: 1, contact: { email: 'a@example.com', displayName: null } } as any), async () => {
-            await AppleIAPService.verifyAndRecord('u', 'signed.jws.payload');
+            await AppleIAPService.verifyAndRecord('u', signed);
         });
         assert.strictEqual(issued.length, 2, 'a repeat asks too (the claim and the date rule decide)');
         await withRecordSupportMoneySpy(async () => ({ recorded: false, reason: 'missing_account', count: 0 } as any), async () => {
-            await AppleIAPService.verifyAndRecord('gone', 'signed.jws.payload');
+            await AppleIAPService.verifyAndRecord('gone', signed);
         });
         assert.strictEqual(issued.length, 2, 'no account: no receipt');
     }));
     await withVerifiedApple({ ...decoded, environment: 'Sandbox' }, () => withReceiptSpy(async issued => {
         await withRecordSupportMoneySpy(async () => ({ recorded: true, count: 1, contact: { email: null, displayName: null } } as any), async calls => {
-            await AppleIAPService.verifyAndRecord('u', 'signed.jws.payload');
+            await AppleIAPService.verifyAndRecord('u', appleJws({ ...decoded, environment: 'Sandbox' }));
             assert.strictEqual(calls[0].payment.kind, 'test');
             assert.strictEqual(issued[0].test, true);
             assert.strictEqual(issued[0].email, '', 'no address: the service records it as skipped');
@@ -5225,7 +5429,7 @@ test('apple iap: a SIGNED payment for an account that no longer exists is booked
     await withVerifiedApple(decoded, () => withRecordSupportMoneySpy(async () => ({ recorded: false, reason: 'missing_account', count: 0 } as any), () =>
         withReceiptSpy(async issued => {
             await withFakeTx({}, async writes => {
-                await AppleIAPService.verifyAndRecord('gone_uid', 'signed.jws.payload');
+                await AppleIAPService.verifyAndRecord('gone_uid', appleJws(decoded));
                 const set = writes.find(w => w.path === `${PAYMENTS_COLLECTION}/apple_901`)!;
                 assert.ok(set, 'booked in the ledger');
                 assert.strictEqual(set.data.uid, null);
@@ -5268,27 +5472,6 @@ test('support service: a free checkout (100% coupon or £0) is booked as promo, 
         });
     });
 });
-
-test('apple iap: an unverified payload is credited as before but never triggers a receipt email', async () => {
-    // verify-iap has no token check yet (I12-02). If an unverified payload sent
-    // an email, anyone could make us email any account. Only a payload Apple's
-    // signature vouches for gets a receipt.
-    const { AppleIAPService } = await import('../services/appleIAPService');
-    const token = 'header.' + Buffer.from(JSON.stringify({
-        bundleId: 'com.stationly.mobile', productId: 'uk.co.stationly.support.t4',
-        transactionId: '555', originalTransactionId: '555', purchaseDate: Date.now(), currency: 'GBP', price: 4000,
-    })).toString('base64url') + '.sig';
-    await withRecordSupportMoneySpy(
-        async () => ({ recorded: true, count: 1, contact: { email: 'victim@example.com', displayName: null } } as any),
-        () => withReceiptSpy(async issued => {
-            const r = await AppleIAPService.verifyAndRecord('u', token);
-            assert.strictEqual(r.ok, true);
-            assert.strictEqual(issued.length, 0);
-        }));
-});
-
-
-
 
 // ── Notification policy (notify.*) ──────────────────────────────────────────
 
@@ -5554,11 +5737,14 @@ test('flags: anything that is not exactly true is off', () => withFlags([{ key: 
     F.adoptLive({});
 }));
 
-test('flags: closures can be turned on for Android and nowhere else', async () => {
+test('flags: closures can be turned on for Android and iOS (1.2+, I12-13), each on its own, and never the server', async () => {
     const { FeatureFlagService: F } = await flagModule();
-    F.adoptLive({ 'stationStatus.show': { android: true, ios: true } });
-    assert.deepStrictEqual(['android', 'ios', 'server'].map(t => F.isOn('stationStatus.show', t as any, {})), [true, false, false]);
-    assert.ok(F.editErrors({ set: { 'stationStatus.show': { ios: true } }, by: 't', reason: 'r' }).length);
+    F.adoptLive({ 'stationStatus.show': { android: true, ios: true, server: true } as any });
+    assert.deepStrictEqual(['android', 'ios', 'server'].map(t => F.isOn('stationStatus.show', t as any, {})), [true, true, false]);
+    F.adoptLive({ 'stationStatus.show': { android: true } });
+    assert.deepStrictEqual(['android', 'ios'].map(t => F.isOn('stationStatus.show', t as any, {})), [true, false], 'iOS stays off unless named');
+    assert.strictEqual(F.editErrors({ set: { 'stationStatus.show': { ios: true } }, by: 't', reason: 'r' }).length, 0);
+    assert.ok(F.editErrors({ set: { 'stationStatus.show': { server: true } }, by: 't', reason: 'r' }).length);
     F.adoptLive({});
 });
 
@@ -5631,6 +5817,45 @@ test('station status: serves what the Syncer said, as it came, and only for what
     assert.deepStrictEqual(r.known, { '940GZZLUASL': x.now, '940GZZLUOXC': x.now }, 'nothing heard of buses');
     assert.deepStrictEqual((await S.notices(['940GZZLUOXC'], x.now)).notices, []);
     assert.deepStrictEqual(await S.notices([], x.now), { known: {}, notices: [] });
+}));
+
+test('station status I12-13: a change is streamed to the stop\'s watchers (the iPhone\'s live path), and only a change', () => withStatus(async (S, x) => {
+    const watcher = fakeSocket();
+    const elsewhere = fakeSocket();
+    StationStreamHub.register(watcher, 'uid-1');
+    StationStreamHub.register(elsewhere, 'uid-2');
+    StationStreamHub.subscribe(watcher, ['940GZZLUASL']);
+    StationStreamHub.subscribe(elsewhere, ['940GZZLUOXC']);
+    try {
+        const frames = () => watcher.sent.map(f => JSON.parse(f)).filter(f => f.type === 'station_status');
+
+        await S.ingest(x.post(), x.now);
+        assert.strictEqual(frames().length, 1, 'closed: one frame');
+        const f = frames()[0];
+        assert.strictEqual(f.station, '940GZZLUASL');
+        assert.deepStrictEqual(f.payload, { known: { '940GZZLUASL': x.now }, notices: [x.notice('closed')] },
+            'the REST answer\'s shape, which StationNoticeStore.adopt reads');
+        const other = elsewhere.sent.map(f => JSON.parse(f)).filter(f => f.type === 'station_status');
+        assert.deepStrictEqual(other.map(f => f.payload), [{ known: { '940GZZLUOXC': x.now }, notices: [] }],
+            'first answer for an open stop: "open", which clears anything stale the phone holds');
+
+        await S.ingest(x.post({ at: x.now + 60_000 }), x.now + 60_000);
+        assert.strictEqual(frames().length, 1, 'the same answer again is not streamed');
+        assert.strictEqual(elsewhere.sent.filter(f => f.includes('station_status')).length, 1, 'nor to the open stop');
+
+        await S.ingest(x.post({ at: x.now + 120_000, notices: [], statuses: [] }), x.now + 120_000);
+        assert.strictEqual(frames().length, 2, 'the closure ending is streamed');
+        assert.deepStrictEqual(frames()[1].payload, { known: { '940GZZLUASL': x.now + 120_000 }, notices: [] }, 'known with no notice: open again');
+
+        await S.ingest(x.post({ group: 'bus', at: x.now + 130_000, notices: [], statuses: [] }), x.now + 130_000);
+        assert.strictEqual(frames().length, 2, 'a bus post never streams to a rail stop');
+
+        await S.ingest(x.post({ at: x.now + 200_000, known: false, notices: [], statuses: [] }), x.now + 200_000);
+        assert.strictEqual(frames().length, 2, 'an answer the Syncer is not sure of is never streamed');
+    } finally {
+        StationStreamHub.unregister(watcher);
+        StationStreamHub.unregister(elsewhere);
+    }
 }));
 
 test('station status: not known is not open', () => withStatus(async (S, x) => {

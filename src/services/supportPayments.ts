@@ -147,6 +147,17 @@ export function entryToWrite(existing: Partial<SupportPayment> | undefined, inco
     return { ...incoming, note: `replaced:${existing.kind}${existing.note ? `/${existing.note}` : ''}` };
 }
 
+/**
+ * True when the ledger already books this payment to a DIFFERENT account. A
+ * store payment belongs to one buyer; a second account presenting the same
+ * transaction (a replayed Apple JWS, say) must not be credited too. A
+ * placeholder entry, or one booked unlinked, names no owner and blocks no one.
+ */
+export function claimedByOther(existing: Partial<SupportPayment> | undefined, uid: string): boolean {
+    if (!existing || PLACEHOLDER_KINDS.includes(existing.kind as PaymentKind)) return false;
+    return existing.linkedToAccount === true && typeof existing.uid === 'string' && existing.uid !== uid;
+}
+
 /** Rail from the ledger id prefix, for backfills. */
 export function railOf(txnId: string): PaymentRail {
     if (txnId.startsWith('apple_')) return 'apple';

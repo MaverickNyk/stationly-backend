@@ -36,7 +36,10 @@ export const FEATURE_FLAGS: FeatureFlag[] = [
     {
         key: 'stationStatus.show',
         about: 'The app shows station closures on its boards. It receives them either way.',
-        targets: ['android'],
+        // iOS from 1.2 (I12-13): board, screensaver and widget, with closures
+        // streamed over the live socket since iOS has no FCM topic. 1.1 has no
+        // code that reads it. Default off on both.
+        targets: ['android', 'ios'],
     },
     {
         key: 'dream.designer',

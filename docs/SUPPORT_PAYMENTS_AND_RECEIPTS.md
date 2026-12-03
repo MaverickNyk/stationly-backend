@@ -15,12 +15,12 @@ file by file).
 |---|---|---|---|
 | Entry point | `POST /api/v1/support-money/verify-iap` | `POST /api/v1/support-money/verify-play` | `POST /api/v1/webhooks/stripe` |
 | Who calls it | The iOS app after a StoreKit 2 purchase | The Android app after a Play Billing purchase | Stripe, signed |
-| Checked by | Apple's JWS signature. Unsigned payloads are still credited (known gap, I12-02) but never booked or receipted | Google's Android Publisher API; purchase bound to `sha256(uid)` | HMAC signature, 5 min replay window, livemode fence |
+| Checked by | Firebase sign-in token (account = the token's) + Apple's JWS signature, nothing credited without both; purchase bound to `appleAccountToken(uid)` when the app stamped one (1.2+). Production takes `Production` + `Sandbox`, staging `Sandbox` + `Xcode` | Google's Android Publisher API; purchase bound to `sha256(uid)` | HMAC signature, 5 min replay window, livemode fence |
 | Ledger id (`txnId`) | `apple_<originalTransactionId>` | `google_<orderId>` | Checkout Session id `cs_...` |
 | Account credited | `users/{uid}.supportMoney` | `users/{uid}.supportMoney` | none (website); an in-app Stripe checkout with `client_reference_id=<uid>` credits that account |
 | Account gone | Signed payment booked unlinked (`uid: null`, `note: account_missing:<uid>`) | Not credited, left unconsumed: Google refunds it in 3 days | Saved as a website payment (`account_missing:<uid>`) |
 | Accounting entry | `support_payments/{txnId}` | `support_payments/{txnId}` | `support_payments/{txnId}` |
-| Thank-you + receipt | Signed payments only | Not for promo codes or rewards | Not for free (100% coupon, £0) checkouts |
+| Thank-you + receipt | Every credited payment (all are signed) | Not for promo codes or rewards | Not for free (100% coupon, £0) checkouts |
 | Receipt goes to | The account's email | The account's email | The email typed at checkout (an account payment falls back to the account's email) |
 
 Website payments are never linked to an account, even when the email
@@ -37,6 +37,15 @@ matches one (a product decision).
 | `support_meta/receipts` | `sinceMs`: when receipts went live in this environment | none | n/a |
 | `emailLogs` | Shared by every email: one row per send outcome (`emailType: 'support_receipt'`) | recipient email | not cleared (all email types) |
 | `support_money_txns` | **Retired.** The old monthly-total rows. Nothing writes it; it is read only as a fallback until the backfill has run (section 4) | none | n/a |
+
+**What the apps are sent** (`GET /user/sync/profile` → `supportMoney`,
+`projectSupportMoneyForClient`): `isActiveSupporter`, `activeUntilMs`, `count`
+and the newest entry only. The server alone decides the badge
+(`SUPPORT_MONEY_BADGE_DURATION_DAYS` is never sent). `activeUntilMs` (added
+2026-11-30) is the instant the server computed the current badge ends, 0 when
+not active: the apps remember it so a failed profile request (a timeout, a 429
+on `/user`) does not hide a supporter's badge, and never show it past that
+instant. Additive; older apps ignore it.
 
 Card and bank details are never stored: Stripe, Apple and Google hold them.
 Locally (SQLite, not Firestore) `stripe_events` remembers which Stripe event
@@ -78,7 +87,7 @@ signature, a normal Google purchase. `test` took no money: Stripe test mode,
 Apple sandbox or TestFlight, a Google license tester. `promo` took no money
 but granted the badge: a Google promo code or reward, a free Stripe checkout.
 `unknown` is a backfilled store payment the old records cannot classify.
-Unsigned Apple payloads are not booked at all (there is no "unverified" kind).
+Unsigned Apple payloads are refused outright (there is no "unverified" kind).
 
 **Guarantees.**
 
@@ -93,9 +102,11 @@ Unsigned Apple payloads are not booked at all (there is no "unverified" kind).
 - A signed Apple payment whose account no longer exists is still booked
   (`bookUnlinked`): the iOS app has already finished the transaction, so the
   money is taken.
-- Only payments a rail vouched for are booked: an unsigned Apple payload could
-  otherwise claim any (sequential) transaction id first, since `verify-iap`
-  has no sign-in check yet.
+- Only payments a rail vouched for are booked or credited.
+- One payment, one account (`claimedByOther`, any rail): if the ledger already
+  books a transaction to account A, account B presenting it is refused
+  (`claimed_by_other`) and nothing is written. A placeholder or an unlinked
+  entry names no owner and blocks no one.
 - No email or name, so it is kept when an account is deleted.
 - `receiptNumber` uses the same `txnId` and `paidAtMs` as the receipt.
 
@@ -186,8 +197,8 @@ Play purchase, an unfinished App Store transaction) is never sent a surprise
 receipt, however many times it comes back. Payment paths ask on every
 delivery and the claim makes repeats no-ops.
 
-Not sent: promo codes, rewards and free checkouts (no money); unsigned Apple
-payloads; an account with no email (a `skipped` record says so).
+Not sent: promo codes, rewards and free checkouts (no money); a transaction
+already booked to another account; an account with no email (a `skipped` record says so).
 
 ### Numbers, amounts, names
 
@@ -332,11 +343,17 @@ sender, and waits for background sends between tests (`settle`).
 
 ## 8. Known gaps
 
-- **I12-02** `verify-iap` takes the uid from the body without a sign-in check
-  and credits unsigned payloads. Until it ships: unsigned payloads get no
-  ledger entry and no receipt, but a genuine signed payload can be replayed
-  under another account first, which is then credited, booked and receipted.
-  Backend fix planned on `dev_iap_verify_auth`.
+- **I12-02** (fixed on `dev_iap_verify_auth`, not yet deployed): `verify-iap`
+  now needs the sign-in token, credits only the token's account, is rate
+  limited, and refuses anything Apple's signature does not vouch for. A 1.1
+  purchase sent with no token (token fetch failed) is now refused instead of
+  credited by body uid; 1.1 has already finished it, so it is lost to the
+  ledger (the money is still taken). Responses: 200 credited; 400 `{ reason,
+  final }`, where `final: true` means the app may finish the transaction; 503
+  `{ reason }` retry later. Until 1.2 stamps `appAccountToken`, a genuine
+  payload could in principle be presented first under another signed-in
+  account (it would need the buyer's JWS); `claimedByOther` stops it being
+  credited twice.
 - **I12-03** the iOS app finishes the StoreKit transaction before the server
   records it: a failed call or a signed-out purchase loses the record (the
   money is still taken). iOS 1.2.
