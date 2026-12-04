@@ -554,6 +554,11 @@ export class DataCacheService {
         return this.routes.get(lineId) || null;
     }
 
+    /** Put one line in memory now (its Firestore write reaches the other workers by listener). */
+    static setLine(id: string, data: any): void {
+        this.lines.set(id, { ...data, id, modeName: data.modeName });
+    }
+
     static setRoute(lineId: string, data: any): void {
         this.routes.set(lineId, data);
     }

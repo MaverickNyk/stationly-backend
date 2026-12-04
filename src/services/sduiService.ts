@@ -1159,6 +1159,8 @@ export class SduiService {
                 // ── Screen 2 — Line picker (filtered to lines at the selected station group) ──
                 { type: "text", id: "screen_line_title",    text: "{lines} from {station}",         style: "screen_title"    },
                 { type: "text", id: "screen_line_subtitle", text: "Which {line_noun} are you taking?", style: "screen_subtitle" },
+                // Shown when a stop has no {line_noun}s to board. Older apps ignore it.
+                { type: "text", id: "screen_line_empty", text: "No {vehicle} leave from this {stop} right now. Try a stop nearby.", style: "label" },
                 {
                     type: "dropdown", id: "line", label: "3. Select Line",
                     dependsOn: "station",
@@ -1174,6 +1176,9 @@ export class SduiService {
                 { type: "text", id: "dir_towards_label",     text: "towards",            style: "label" },
                 { type: "text", id: "dir_stations_label",    text: "STATIONS THIS WAY",  style: "label" },
                 { type: "text", id: "dir_stations_to_label", text: "STATIONS TO {dest}", style: "label" },
+                // Shown when a line has no direction to board at this stop
+                // (it ends here, or no longer calls). Older apps ignore it.
+                { type: "text", id: "dir_none_label",        text: "No {vehicle} on this {line_noun} leave from this {stop}. It may end here, or no longer call here. Untick it to carry on.", style: "label" },
                 { type: "text", id: "dir_split_hint",        text: "This direction splits — tap a destination above to see its full line of stops.", style: "label" },
                 {
                     type: "dropdown", id: "direction", label: "4. Select Direction",
