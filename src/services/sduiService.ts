@@ -1160,7 +1160,7 @@ export class SduiService {
                 { type: "text", id: "screen_line_title",    text: "{lines} from {station}",         style: "screen_title"    },
                 { type: "text", id: "screen_line_subtitle", text: "Which {line_noun} are you taking?", style: "screen_subtitle" },
                 // Shown when a stop has no {line_noun}s to board. Older apps ignore it.
-                { type: "text", id: "screen_line_empty", text: "No {vehicle} leave from this {stop} right now. Try a stop nearby.", style: "label" },
+                { type: "text", id: "screen_line_empty", text: "No {vehicle} leave from this {stop} right now. Try a {stop} nearby.", style: "label" },
                 {
                     type: "dropdown", id: "line", label: "3. Select Line",
                     dependsOn: "station",
