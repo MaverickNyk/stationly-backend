@@ -89,20 +89,9 @@ The client hardcodes **only offline fallbacks**; when the backend sends these
 keys/fields they win. So both the *content* (routes/branches) and the *chrome*
 (labels) are server-driven and changeable without an app release.
 
-## Compass mapping — how it's derived (and what's correct)
-TfL does **not** compute compass labels from geography; it signs each line with a
-**fixed convention line-wide**, even on perpendicular branches (the District's
-north–south Wimbledon branch is still signed "Westbound"). So `getCompassDirection`
-is a **per-line `inbound`/`outbound` → label table** — the TfL-faithful approach.
-A **geographic bearing was deliberately rejected**: it would read "Southbound to
-Wimbledon", contradicting the platform sign.
-
-- **District & Metropolitan:** fixed — TfL labels the WESTERN/outer termini as
-  `inbound`, so both map `inbound → Westbound, outbound → Eastbound` (opposite of
-  the default). District: Wimbledon/Richmond/Ealing; Metropolitan: Amersham/
-  Chesham/Watford/Uxbridge (Aldgate = the eastern end → Eastbound).
-- **Northern:** audited — already correct (`inbound → Southbound` = Morden,
-  `outbound → Northbound` = Edgware/High Barnet).
-- **Circle:** Clockwise / Anticlockwise (Inner/Outer Rail), not compass.
-- **Gold standard (deferred):** sync TfL's per-platform `CompassPoint` so the
-  label is exactly what's signed, removing the table entirely. Syncer change.
+## Compass mapping (superseded 2026-12-04)
+The per-line table that used to live here was wrong for six lines and cannot be right for lines whose
+signs change along the route (Jubilee, Metropolitan, Circle, DLR, Mildmay, Windrush). The word now
+comes from each station's own platform signs: `DirectionSignService` + the generated
+`directionSignsSeed.ts`. The full audit, fixes and how to re-run them are in
+**[DIRECTION_NAMES.md](DIRECTION_NAMES.md)**. The Circle is signed Westbound/Eastbound, not Clockwise.
