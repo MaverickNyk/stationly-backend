@@ -1,3 +1,4 @@
+import { decodeRouteFromFirestore } from '../../utils/routeEncoding';
 import { DataCacheService } from '../dataCacheService';
 import { UNASSIGNED_PLATFORM_LABEL } from '../../utils/formatters';
 
@@ -62,6 +63,98 @@ export function resolveDepartingDirection(naptanId: string, lineId: string): str
     const away = dirs.filter(d =>
         !(d.destinations || []).some((dest: any) => dest.id === naptanId));
     return away.length === 1 ? (away[0].direction || null) : null;
+}
+
+/**
+ * The direction in which [destinationNaptanId] lies AHEAD of this station on
+ * the cached route sequences, or '' when it is ahead both ways (a loop), on
+ * neither (off-route) or the sequences are not cached.
+ *
+ * This is exactly how the direction picker decides which destinations a
+ * direction reaches (lineController: per-branch runs from the station), so a
+ * train bucketed by it is on the board for the option whose destinations it
+ * goes to. TfL's live `direction` labels do NOT always agree: on 2026-12-04
+ * they called every Elizabeth line train "outbound" at Ilford, Seven Kings,
+ * Romford and Stratford, and every Windrush train at Whitechapel and Surrey
+ * Quays, so Paddington and Shenfield trains shared one board.
+ */
+export function routeDirectionAhead(lineId: string, here: string | Set<string>, destinationNaptanId?: string): string {
+    if (!destinationNaptanId || destinationNaptanId === 'unknown') return '';
+    const sequences = cachedSequences(lineId);
+    if (!sequences) return '';
+    const ids = typeof here === 'string' ? stationHereIds(here) : here;
+    const hits = new Set<string>();
+    for (const [direction, branches] of Object.entries(sequences)) {
+        if (!Array.isArray(branches)) continue;
+        for (const branch of branches) {
+            if (!Array.isArray(branch)) continue;
+            const at = branch.findIndex(id => ids.has(id));
+            if (at >= 0 && branch.indexOf(destinationNaptanId, at + 1) > at) hits.add(direction.toLowerCase());
+        }
+    }
+    return hits.size === 1 ? [...hits][0] : '';
+}
+
+/**
+ * The ids that mean "this station" on a route sequence: the id itself plus
+ * every stop in its station group (the picker uses the same group). Compute
+ * once per request: it scans the station cache.
+ *
+ * ⚠️ Mirrored in the Syncer (RouteDirectionResolver.hereIds). Change both.
+ */
+export function stationHereIds(naptanId: string): Set<string> {
+    const here = new Set<string>([naptanId]);
+    DataCacheService.stationsInGroup(naptanId).forEach((s: any) => { if (s?.naptanId) here.add(s.naptanId); });
+    return here;
+}
+
+/** Decoded sequences per cached route object, so a board build parses them once. */
+const decodedSequences = new WeakMap<object, Record<string, string[][]> | null>();
+function cachedSequences(lineId: string): Record<string, string[][]> | null {
+    const route = DataCacheService.getRoute(lineId);
+    if (!route || typeof route !== 'object') return null;
+    if (!decodedSequences.has(route)) {
+        const seq = decodeRouteFromFirestore(route)?.sequences;
+        decodedSequences.set(route, seq && typeof seq === 'object' ? seq : null);
+    }
+    return decodedSequences.get(route) ?? null;
+}
+
+/**
+ * Final direction for each Elizabeth line / Overground board row, from:
+ *  - `routeDir`: where its destination lies ahead on the route (the picker's rule);
+ *  - `liveDir`: TfL's live label (learned per destination / platform);
+ *  - `towardsDir`: the route direction listing its destination (optional).
+ *
+ * The route answers first. TfL's live labels are only used for the rows the
+ * route cannot place, and only after checking them against the rows it did
+ * place on that line at this station:
+ *  - they agree (or nothing to compare): used as they are;
+ *  - they are consistently the reverse (Liverpool Street: the route says
+ *    Shenfield-bound = inbound, live says outbound): used flipped;
+ *  - they are mixed (Ilford: every train labelled "outbound"): not used;
+ *    the later passes (same platform, line uniformity, terminus) decide.
+ * Without this, a train the route could not place used the raw live label and
+ * could land on the opposite board from trains going the same way.
+ *
+ * ⚠️ Mirrored in the Syncer (ElizabethOvergroundPredictionSource.resolveRowDirections).
+ */
+export function resolveRowDirections(rows: Array<{ lineId: string; routeDir: string; liveDir: string; towardsDir?: string; direction: string }>): void {
+    const tally = new Map<string, { agree: number; disagree: number }>();
+    for (const r of rows) {
+        if (!r.routeDir || (r.liveDir !== 'inbound' && r.liveDir !== 'outbound')) continue;
+        const t = tally.get(r.lineId) ?? { agree: 0, disagree: 0 };
+        if (r.routeDir === r.liveDir) t.agree++; else t.disagree++;
+        tally.set(r.lineId, t);
+    }
+    const live = (lineId: string, dir: string): string => {
+        if (!dir) return '';
+        const t = tally.get(lineId);
+        if (!t || t.disagree === 0) return dir;
+        if (t.agree > 0 || (dir !== 'inbound' && dir !== 'outbound')) return '';
+        return dir === 'inbound' ? 'outbound' : 'inbound';
+    };
+    for (const r of rows) r.direction = r.routeDir || live(r.lineId, r.liveDir) || r.towardsDir || '';
 }
 
 /**

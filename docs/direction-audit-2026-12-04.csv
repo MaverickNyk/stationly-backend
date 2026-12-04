@@ -1,0 +1,1251 @@
+line,station_id,station,direction,offered_in_picker,sign,source
+bakerloo,940GZZLUBST,Baker Street Underground Station,inbound,yes,Southbound,live sign
+bakerloo,940GZZLUBST,Baker Street Underground Station,outbound,yes,Northbound,live sign
+bakerloo,940GZZLUCHX,Charing Cross Underground Station,inbound,yes,Southbound,live sign
+bakerloo,940GZZLUCHX,Charing Cross Underground Station,outbound,yes,Northbound,opposite of live sign
+bakerloo,940GZZLUERB,Edgware Road (Bakerloo) Underground Station,inbound,yes,Southbound,live sign
+bakerloo,940GZZLUERB,Edgware Road (Bakerloo) Underground Station,outbound,yes,Northbound,live sign
+bakerloo,940GZZLUEAC,Elephant & Castle Underground Station,inbound,no (terminus arrival side),Northbound,only platform word
+bakerloo,940GZZLUEAC,Elephant & Castle Underground Station,outbound,yes,Northbound,live sign
+bakerloo,940GZZLUEMB,Embankment Underground Station,inbound,yes,Southbound,live sign
+bakerloo,940GZZLUEMB,Embankment Underground Station,outbound,yes,Northbound,opposite of live sign
+bakerloo,940GZZLUHSN,Harlesden Underground Station,inbound,yes,Southbound,live sign
+bakerloo,940GZZLUHSN,Harlesden Underground Station,outbound,yes,Northbound,live sign
+bakerloo,940GZZLUHAW,Harrow & Wealdstone Underground Station,inbound,yes,Southbound,station-data destinations
+bakerloo,940GZZLUHAW,Harrow & Wealdstone Underground Station,outbound,no (terminus arrival side),Northbound,opposite of station-data destinations
+bakerloo,940GZZLUKSL,Kensal Green Underground Station,inbound,yes,Southbound,live sign
+bakerloo,940GZZLUKSL,Kensal Green Underground Station,outbound,yes,Northbound,live sign
+bakerloo,940GZZLUKEN,Kenton Underground Station,inbound,yes,Southbound,opposite of live sign
+bakerloo,940GZZLUKEN,Kenton Underground Station,outbound,yes,Northbound,live sign
+bakerloo,940GZZLUKPK,Kilburn Park Underground Station,inbound,yes,Southbound,live sign
+bakerloo,940GZZLUKPK,Kilburn Park Underground Station,outbound,yes,Northbound,live sign
+bakerloo,940GZZLULBN,Lambeth North Underground Station,inbound,yes,Southbound,live sign
+bakerloo,940GZZLULBN,Lambeth North Underground Station,outbound,yes,Northbound,opposite of live sign
+bakerloo,940GZZLUMVL,Maida Vale Underground Station,inbound,yes,Southbound,live sign
+bakerloo,940GZZLUMVL,Maida Vale Underground Station,outbound,yes,Northbound,live sign
+bakerloo,940GZZLUMYB,Marylebone Underground Station,inbound,yes,Southbound,live sign
+bakerloo,940GZZLUMYB,Marylebone Underground Station,outbound,yes,Northbound,live sign
+bakerloo,940GZZLUNWY,North Wembley Underground Station,inbound,yes,Southbound,opposite of live sign
+bakerloo,940GZZLUNWY,North Wembley Underground Station,outbound,yes,Northbound,live sign
+bakerloo,940GZZLUOXC,Oxford Circus Underground Station,inbound,yes,Southbound,live sign
+bakerloo,940GZZLUOXC,Oxford Circus Underground Station,outbound,yes,Northbound,live sign
+bakerloo,940GZZLUPAC,Paddington Underground Station,inbound,yes,Southbound,live sign
+bakerloo,940GZZLUPAC,Paddington Underground Station,outbound,yes,Northbound,live sign
+bakerloo,940GZZLUPCC,Piccadilly Circus Underground Station,inbound,yes,Southbound,live sign
+bakerloo,940GZZLUPCC,Piccadilly Circus Underground Station,outbound,yes,Northbound,live sign
+bakerloo,940GZZLUQPS,Queen's Park Underground Station,inbound,yes,Southbound,live sign
+bakerloo,940GZZLUQPS,Queen's Park Underground Station,outbound,yes,Northbound,live sign
+bakerloo,940GZZLURGP,Regent's Park Underground Station,inbound,yes,Southbound,live sign
+bakerloo,940GZZLURGP,Regent's Park Underground Station,outbound,yes,Northbound,live sign
+bakerloo,940GZZLUSKT,South Kenton Underground Station,inbound,yes,Southbound,opposite of live sign
+bakerloo,940GZZLUSKT,South Kenton Underground Station,outbound,yes,Northbound,live sign
+bakerloo,940GZZLUSGP,Stonebridge Park Underground Station,inbound,yes,Southbound,live sign
+bakerloo,940GZZLUSGP,Stonebridge Park Underground Station,outbound,yes,Northbound,live sign
+bakerloo,940GZZLUWKA,Warwick Avenue Underground Station,inbound,yes,Southbound,live sign
+bakerloo,940GZZLUWKA,Warwick Avenue Underground Station,outbound,yes,Northbound,live sign
+bakerloo,940GZZLUWLO,Waterloo Underground Station,inbound,yes,Southbound,live sign
+bakerloo,940GZZLUWLO,Waterloo Underground Station,outbound,yes,Northbound,opposite of live sign
+bakerloo,940GZZLUWYC,Wembley Central Underground Station,inbound,yes,Southbound,live sign
+bakerloo,940GZZLUWYC,Wembley Central Underground Station,outbound,yes,Northbound,live sign
+bakerloo,940GZZLUWJN,Willesden Junction Underground Station,inbound,yes,Southbound,live sign
+bakerloo,940GZZLUWJN,Willesden Junction Underground Station,outbound,yes,Northbound,live sign
+central,940GZZLUBNK,Bank Underground Station,inbound,yes,Westbound,live sign
+central,940GZZLUBNK,Bank Underground Station,outbound,yes,Eastbound,live sign
+central,940GZZLUBKE,Barkingside Underground Station,inbound,yes,Westbound,opposite of live platform #
+central,940GZZLUBKE,Barkingside Underground Station,outbound,yes,Eastbound,live platform #
+central,940GZZLUBLG,Bethnal Green Underground Station,inbound,yes,Westbound,live sign
+central,940GZZLUBLG,Bethnal Green Underground Station,outbound,yes,Eastbound,live sign
+central,940GZZLUBND,Bond Street Underground Station,inbound,yes,Westbound,live sign
+central,940GZZLUBND,Bond Street Underground Station,outbound,yes,Eastbound,live sign
+central,940GZZLUBKH,Buckhurst Hill Underground Station,inbound,yes,Westbound,opposite of live sign
+central,940GZZLUBKH,Buckhurst Hill Underground Station,outbound,yes,Eastbound,live sign
+central,940GZZLUCHL,Chancery Lane Underground Station,inbound,yes,Westbound,live sign
+central,940GZZLUCHL,Chancery Lane Underground Station,outbound,yes,Eastbound,live sign
+central,940GZZLUCWL,Chigwell Underground Station,inbound,yes,Westbound,opposite of live platform #
+central,940GZZLUCWL,Chigwell Underground Station,outbound,yes,Eastbound,live platform #
+central,940GZZLUDBN,Debden Underground Station,inbound,yes,Westbound,opposite of live sign
+central,940GZZLUDBN,Debden Underground Station,outbound,yes,Eastbound,live sign
+central,940GZZLUEBY,Ealing Broadway Underground Station,inbound,no (terminus arrival side),Eastbound,only platform word
+central,940GZZLUEBY,Ealing Broadway Underground Station,outbound,yes,Eastbound,only platform word
+central,940GZZLUEAN,East Acton Underground Station,inbound,yes,Westbound,live sign
+central,940GZZLUEAN,East Acton Underground Station,outbound,yes,Eastbound,live sign
+central,940GZZLUEPG,Epping Underground Station,inbound,yes,Westbound,only platform word
+central,940GZZLUEPG,Epping Underground Station,outbound,no (terminus arrival side),Westbound,only platform word
+central,940GZZLUFLP,Fairlop Underground Station,inbound,yes,Westbound,opposite of live platform #
+central,940GZZLUFLP,Fairlop Underground Station,outbound,yes,Eastbound,live platform #
+central,940GZZLUGTH,Gants Hill Underground Station,inbound,yes,Westbound,live platform #
+central,940GZZLUGTH,Gants Hill Underground Station,outbound,yes,Eastbound,live platform #
+central,940GZZLUGGH,Grange Hill Underground Station,inbound,yes,Westbound,neighbours agree
+central,940GZZLUGGH,Grange Hill Underground Station,outbound,yes,Eastbound,neighbours agree
+central,940GZZLUGFD,Greenford Underground Station,inbound,yes,Westbound,live sign
+central,940GZZLUGFD,Greenford Underground Station,outbound,yes,Eastbound,opposite of live sign
+central,940GZZLUHLT,Hainault Underground Station,inbound,yes,Westbound,station-data destinations
+central,940GZZLUHLT,Hainault Underground Station,outbound,no (terminus arrival side),Westbound,only platform word
+central,940GZZLUHGR,Hanger Lane Underground Station,inbound,yes,Westbound,live sign
+central,940GZZLUHGR,Hanger Lane Underground Station,outbound,yes,Eastbound,opposite of live sign
+central,940GZZLUHBN,Holborn Underground Station,inbound,yes,Westbound,live sign
+central,940GZZLUHBN,Holborn Underground Station,outbound,yes,Eastbound,live sign
+central,940GZZLUHPK,Holland Park Underground Station,inbound,yes,Westbound,live sign
+central,940GZZLUHPK,Holland Park Underground Station,outbound,yes,Eastbound,live sign
+central,940GZZLULGT,Lancaster Gate Underground Station,inbound,yes,Westbound,live sign
+central,940GZZLULGT,Lancaster Gate Underground Station,outbound,yes,Eastbound,live sign
+central,940GZZLULYN,Leyton Underground Station,inbound,yes,Westbound,live sign
+central,940GZZLULYN,Leyton Underground Station,outbound,yes,Eastbound,live sign
+central,940GZZLULYS,Leytonstone Underground Station,inbound,yes,Westbound,live sign
+central,940GZZLULYS,Leytonstone Underground Station,outbound,yes,Eastbound,live sign
+central,940GZZLULVT,Liverpool Street Underground Station,inbound,yes,Westbound,live sign
+central,940GZZLULVT,Liverpool Street Underground Station,outbound,yes,Eastbound,live sign
+central,940GZZLULGN,Loughton Underground Station,inbound,yes,Westbound,opposite of live sign
+central,940GZZLULGN,Loughton Underground Station,outbound,yes,Eastbound,live sign
+central,940GZZLUMBA,Marble Arch Underground Station,inbound,yes,Westbound,live sign
+central,940GZZLUMBA,Marble Arch Underground Station,outbound,yes,Eastbound,live sign
+central,940GZZLUMED,Mile End Underground Station,inbound,yes,Westbound,live sign
+central,940GZZLUMED,Mile End Underground Station,outbound,yes,Eastbound,live sign
+central,940GZZLUNBP,Newbury Park Underground Station,inbound,yes,Westbound,live platform #
+central,940GZZLUNBP,Newbury Park Underground Station,outbound,yes,Eastbound,live platform #
+central,940GZZLUNAN,North Acton Underground Station,inbound,yes,Westbound,live sign
+central,940GZZLUNAN,North Acton Underground Station,outbound,yes,Eastbound,opposite of live sign
+central,940GZZLUNHT,Northolt Underground Station,inbound,yes,Westbound,live sign
+central,940GZZLUNHT,Northolt Underground Station,outbound,yes,Eastbound,opposite of live sign
+central,940GZZLUNHG,Notting Hill Gate Underground Station,inbound,yes,Westbound,live sign
+central,940GZZLUNHG,Notting Hill Gate Underground Station,outbound,yes,Eastbound,live sign
+central,940GZZLUOXC,Oxford Circus Underground Station,inbound,yes,Westbound,live sign
+central,940GZZLUOXC,Oxford Circus Underground Station,outbound,yes,Eastbound,live sign
+central,940GZZLUPVL,Perivale Underground Station,inbound,yes,Westbound,live sign
+central,940GZZLUPVL,Perivale Underground Station,outbound,yes,Eastbound,opposite of live sign
+central,940GZZLUQWY,Queensway Underground Station,inbound,yes,Westbound,live sign
+central,940GZZLUQWY,Queensway Underground Station,outbound,yes,Eastbound,live sign
+central,940GZZLURBG,Redbridge Underground Station,inbound,yes,Westbound,live platform #
+central,940GZZLURBG,Redbridge Underground Station,outbound,yes,Eastbound,live platform #
+central,940GZZLURVY,Roding Valley Underground Station,inbound,yes,Westbound,opposite of live platform #
+central,940GZZLURVY,Roding Valley Underground Station,outbound,yes,Eastbound,live platform #
+central,940GZZLURSG,Ruislip Gardens Underground Station,inbound,yes,Westbound,live sign
+central,940GZZLURSG,Ruislip Gardens Underground Station,outbound,yes,Eastbound,opposite of live sign
+central,940GZZLUSBC,Shepherd's Bush (Central) Underground Station,inbound,yes,Westbound,live sign
+central,940GZZLUSBC,Shepherd's Bush (Central) Underground Station,outbound,yes,Eastbound,live sign
+central,940GZZLUSNB,Snaresbrook Underground Station,inbound,yes,Westbound,live sign
+central,940GZZLUSNB,Snaresbrook Underground Station,outbound,yes,Eastbound,live sign
+central,940GZZLUSRP,South Ruislip Underground Station,inbound,yes,Westbound,live sign
+central,940GZZLUSRP,South Ruislip Underground Station,outbound,yes,Eastbound,opposite of live sign
+central,940GZZLUSWF,South Woodford Underground Station,inbound,yes,Westbound,live sign
+central,940GZZLUSWF,South Woodford Underground Station,outbound,yes,Eastbound,live sign
+central,940GZZLUSPU,St. Paul's Underground Station,inbound,yes,Westbound,live sign
+central,940GZZLUSPU,St. Paul's Underground Station,outbound,yes,Eastbound,live sign
+central,940GZZLUSTD,Stratford Underground Station,inbound,yes,Westbound,live sign
+central,940GZZLUSTD,Stratford Underground Station,outbound,yes,Eastbound,live sign
+central,940GZZLUTHB,Theydon Bois Underground Station,inbound,yes,Westbound,opposite of live sign
+central,940GZZLUTHB,Theydon Bois Underground Station,outbound,yes,Eastbound,live sign
+central,940GZZLUTCR,Tottenham Court Road Underground Station,inbound,yes,Westbound,live sign
+central,940GZZLUTCR,Tottenham Court Road Underground Station,outbound,yes,Eastbound,live sign
+central,940GZZLUWSD,Wanstead Underground Station,inbound,yes,Westbound,live platform #
+central,940GZZLUWSD,Wanstead Underground Station,outbound,yes,Eastbound,live platform #
+central,940GZZLUWTA,West Acton Underground Station,inbound,yes,Westbound,live sign
+central,940GZZLUWTA,West Acton Underground Station,outbound,yes,Eastbound,opposite of live sign
+central,940GZZLUWRP,West Ruislip Underground Station,inbound,no (terminus arrival side),Eastbound,only platform word
+central,940GZZLUWRP,West Ruislip Underground Station,outbound,yes,Eastbound,only platform word
+central,940GZZLUWCY,White City Underground Station,inbound,yes,Westbound,live sign
+central,940GZZLUWCY,White City Underground Station,outbound,yes,Eastbound,live sign
+central,940GZZLUWOF,Woodford Underground Station,inbound,yes,Westbound,opposite of live sign
+central,940GZZLUWOF,Woodford Underground Station,outbound,yes,Eastbound,live sign
+circle,940GZZLUALD,Aldgate Underground Station,inbound,yes,Westbound,live sign
+circle,940GZZLUALD,Aldgate Underground Station,outbound,yes,Eastbound,live sign
+circle,940GZZLUBST,Baker Street Underground Station,inbound,yes,Eastbound,live sign
+circle,940GZZLUBST,Baker Street Underground Station,outbound,yes,Westbound,opposite of live sign
+circle,940GZZLUBBN,Barbican Underground Station,inbound,yes,Westbound,opposite of live sign
+circle,940GZZLUBBN,Barbican Underground Station,outbound,yes,Eastbound,live sign
+circle,940GZZLUBWT,Bayswater Underground Station,inbound,yes,Westbound,opposite of live platform #
+circle,940GZZLUBWT,Bayswater Underground Station,outbound,yes,Eastbound,live platform #
+circle,940GZZLUBKF,Blackfriars Underground Station,inbound,yes,Eastbound,live sign
+circle,940GZZLUBKF,Blackfriars Underground Station,outbound,yes,Westbound,live sign
+circle,940GZZLUCST,Cannon Street Underground Station,inbound,yes,Eastbound,live sign
+circle,940GZZLUCST,Cannon Street Underground Station,outbound,yes,Westbound,live sign
+circle,940GZZLUERC,Edgware Road (Circle Line) Underground Station,inbound,yes,Westbound,station-data destinations
+circle,940GZZLUERC,Edgware Road (Circle Line) Underground Station,outbound,yes,Eastbound,neighbours agree
+circle,940GZZLUEMB,Embankment Underground Station,inbound,yes,Eastbound,live sign
+circle,940GZZLUEMB,Embankment Underground Station,outbound,yes,Westbound,live sign
+circle,940GZZLUESQ,Euston Square Underground Station,inbound,yes,Eastbound,live sign
+circle,940GZZLUESQ,Euston Square Underground Station,outbound,yes,Westbound,opposite of live sign
+circle,940GZZLUFCN,Farringdon Underground Station,inbound,yes,Westbound,opposite of live sign
+circle,940GZZLUFCN,Farringdon Underground Station,outbound,yes,Eastbound,live sign
+circle,940GZZLUGTR,Gloucester Road Underground Station,inbound,yes,Eastbound,opposite of live sign
+circle,940GZZLUGTR,Gloucester Road Underground Station,outbound,yes,Westbound,live sign
+circle,940GZZLUGHK,Goldhawk Road Underground Station,inbound,yes,Westbound,neighbours agree
+circle,940GZZLUGHK,Goldhawk Road Underground Station,outbound,yes,Eastbound,neighbours agree
+circle,940GZZLUGPS,Great Portland Street Underground Station,inbound,yes,Westbound,opposite of live sign
+circle,940GZZLUGPS,Great Portland Street Underground Station,outbound,yes,Eastbound,live sign
+circle,940GZZLUHSC,Hammersmith (H&C Line) Underground Station,inbound,no (terminus arrival side),Eastbound,only platform word
+circle,940GZZLUHSC,Hammersmith (H&C Line) Underground Station,outbound,yes,Eastbound,only platform word
+circle,940GZZLUHSK,High Street Kensington Underground Station,inbound,yes,Westbound,opposite of live sign
+circle,940GZZLUHSK,High Street Kensington Underground Station,outbound,yes,Eastbound,live sign
+circle,940GZZLUKSX,King's Cross St. Pancras Underground Station,inbound,yes,Westbound,opposite of live sign
+circle,940GZZLUKSX,King's Cross St. Pancras Underground Station,outbound,yes,Eastbound,live sign
+circle,940GZZLULAD,Ladbroke Grove Underground Station,inbound,yes,Westbound,opposite of live sign
+circle,940GZZLULAD,Ladbroke Grove Underground Station,outbound,yes,Eastbound,live sign
+circle,940GZZLULRD,Latimer Road Underground Station,inbound,yes,Westbound,opposite of live sign
+circle,940GZZLULRD,Latimer Road Underground Station,outbound,yes,Eastbound,live sign
+circle,940GZZLULVT,Liverpool Street Underground Station,inbound,yes,Eastbound,live sign
+circle,940GZZLULVT,Liverpool Street Underground Station,outbound,yes,Westbound,opposite of live sign
+circle,940GZZLUMSH,Mansion House Underground Station,inbound,yes,Eastbound,live sign
+circle,940GZZLUMSH,Mansion House Underground Station,outbound,yes,Westbound,live sign
+circle,940GZZLUMMT,Monument Underground Station,inbound,yes,Eastbound,live sign
+circle,940GZZLUMMT,Monument Underground Station,outbound,yes,Westbound,live sign
+circle,940GZZLUMGT,Moorgate Underground Station,inbound,yes,Westbound,opposite of live sign
+circle,940GZZLUMGT,Moorgate Underground Station,outbound,yes,Eastbound,live sign
+circle,940GZZLUNHG,Notting Hill Gate Underground Station,inbound,yes,Westbound,opposite of live platform #
+circle,940GZZLUNHG,Notting Hill Gate Underground Station,outbound,yes,Eastbound,live platform #
+circle,940GZZLUPAH,Paddington (H&C Line)-Underground,inbound,yes,Westbound,opposite of live sign
+circle,940GZZLUPAH,Paddington (H&C Line)-Underground,outbound,yes,Eastbound,live sign
+circle,940GZZLUPAC,Paddington Underground Station,inbound,yes,Westbound,neighbours agree
+circle,940GZZLUPAC,Paddington Underground Station,outbound,yes,Eastbound,neighbours agree
+circle,940GZZLURYO,Royal Oak Underground Station,inbound,yes,Westbound,neighbours agree
+circle,940GZZLURYO,Royal Oak Underground Station,outbound,yes,Eastbound,neighbours agree
+circle,940GZZLUSBM,Shepherd's Bush Market Underground Station,inbound,yes,Westbound,opposite of live sign
+circle,940GZZLUSBM,Shepherd's Bush Market Underground Station,outbound,yes,Eastbound,live sign
+circle,940GZZLUSSQ,Sloane Square Underground Station,inbound,yes,Eastbound,opposite of live sign
+circle,940GZZLUSSQ,Sloane Square Underground Station,outbound,yes,Westbound,live sign
+circle,940GZZLUSKS,South Kensington Underground Station,inbound,yes,Eastbound,opposite of live sign
+circle,940GZZLUSKS,South Kensington Underground Station,outbound,yes,Westbound,live sign
+circle,940GZZLUSJP,St. James's Park Underground Station,inbound,yes,Eastbound,live sign
+circle,940GZZLUSJP,St. James's Park Underground Station,outbound,yes,Westbound,live sign
+circle,940GZZLUTMP,Temple Underground Station,inbound,yes,Eastbound,live sign
+circle,940GZZLUTMP,Temple Underground Station,outbound,yes,Westbound,live sign
+circle,940GZZLUTWH,Tower Hill Underground Station,inbound,yes,Eastbound,live sign
+circle,940GZZLUTWH,Tower Hill Underground Station,outbound,yes,Westbound,live sign
+circle,940GZZLUVIC,Victoria Underground Station,inbound,yes,Eastbound,live sign
+circle,940GZZLUVIC,Victoria Underground Station,outbound,yes,Westbound,live sign
+circle,940GZZLUWSP,Westbourne Park Underground Station,inbound,yes,Westbound,opposite of live sign
+circle,940GZZLUWSP,Westbourne Park Underground Station,outbound,yes,Eastbound,live sign
+circle,940GZZLUWSM,Westminster Underground Station,inbound,yes,Eastbound,live sign
+circle,940GZZLUWSM,Westminster Underground Station,outbound,yes,Westbound,live sign
+circle,940GZZLUWLA,Wood Lane Underground Station,inbound,yes,Westbound,opposite of live sign
+circle,940GZZLUWLA,Wood Lane Underground Station,outbound,yes,Eastbound,live sign
+district,940GZZLUACT,Acton Town Underground Station,inbound,yes,Westbound,live sign
+district,940GZZLUACT,Acton Town Underground Station,outbound,yes,Eastbound,opposite of live sign
+district,940GZZLUADE,Aldgate East Underground Station,inbound,yes,Westbound,live sign
+district,940GZZLUADE,Aldgate East Underground Station,outbound,yes,Eastbound,live sign
+district,940GZZLUBKG,Barking Underground Station,inbound,yes,Westbound,live sign
+district,940GZZLUBKG,Barking Underground Station,outbound,yes,Eastbound,live sign
+district,940GZZLUBSC,Barons Court Underground Station,inbound,yes,Westbound,live sign
+district,940GZZLUBSC,Barons Court Underground Station,outbound,yes,Eastbound,live sign
+district,940GZZLUBWT,Bayswater Underground Station,inbound,yes,Westbound,shares Circle platform (inbound)
+district,940GZZLUBWT,Bayswater Underground Station,outbound,yes,Eastbound,shares Circle platform (outbound)
+district,940GZZLUBEC,Becontree Underground Station,inbound,yes,Westbound,live sign
+district,940GZZLUBEC,Becontree Underground Station,outbound,yes,Eastbound,live sign
+district,940GZZLUBKF,Blackfriars Underground Station,inbound,yes,Westbound,live sign
+district,940GZZLUBKF,Blackfriars Underground Station,outbound,yes,Eastbound,live sign
+district,940GZZLUBWR,Bow Road Underground Station,inbound,yes,Westbound,live sign
+district,940GZZLUBWR,Bow Road Underground Station,outbound,yes,Eastbound,live sign
+district,940GZZLUBBB,Bromley-by-Bow Underground Station,inbound,yes,Westbound,live sign
+district,940GZZLUBBB,Bromley-by-Bow Underground Station,outbound,yes,Eastbound,live sign
+district,940GZZLUCST,Cannon Street Underground Station,inbound,yes,Westbound,live sign
+district,940GZZLUCST,Cannon Street Underground Station,outbound,yes,Eastbound,live sign
+district,940GZZLUCWP,Chiswick Park Underground Station,inbound,yes,Westbound,neighbours agree
+district,940GZZLUCWP,Chiswick Park Underground Station,outbound,yes,Eastbound,neighbours agree
+district,940GZZLUDGE,Dagenham East Underground Station,inbound,yes,Westbound,live sign
+district,940GZZLUDGE,Dagenham East Underground Station,outbound,yes,Eastbound,live sign
+district,940GZZLUDGY,Dagenham Heathway Underground Station,inbound,yes,Westbound,live sign
+district,940GZZLUDGY,Dagenham Heathway Underground Station,outbound,yes,Eastbound,live sign
+district,940GZZLUEBY,Ealing Broadway Underground Station,inbound,no (terminus arrival side),Eastbound,only platform word
+district,940GZZLUEBY,Ealing Broadway Underground Station,outbound,yes,Eastbound,only platform word
+district,940GZZLUECM,Ealing Common Underground Station,inbound,yes,Westbound,live sign
+district,940GZZLUECM,Ealing Common Underground Station,outbound,yes,Eastbound,opposite of live sign
+district,940GZZLUECT,Earl's Court Underground Station,inbound,yes,Westbound,live sign
+district,940GZZLUECT,Earl's Court Underground Station,outbound,yes,Eastbound,opposite of live sign
+district,940GZZLUEHM,East Ham Underground Station,inbound,yes,Westbound,live sign
+district,940GZZLUEHM,East Ham Underground Station,outbound,yes,Eastbound,live sign
+district,940GZZLUEPY,East Putney Underground Station,inbound,yes,Westbound,live sign
+district,940GZZLUEPY,East Putney Underground Station,outbound,yes,Eastbound,opposite of live sign
+district,940GZZLUERC,Edgware Road (Circle Line) Underground Station,inbound,yes,Westbound,station-data destinations
+district,940GZZLUERC,Edgware Road (Circle Line) Underground Station,outbound,no (terminus arrival side),Westbound,only platform word
+district,940GZZLUEPK,Elm Park Underground Station,inbound,yes,Westbound,opposite of live sign
+district,940GZZLUEPK,Elm Park Underground Station,outbound,yes,Eastbound,live sign
+district,940GZZLUEMB,Embankment Underground Station,inbound,yes,Westbound,live sign
+district,940GZZLUEMB,Embankment Underground Station,outbound,yes,Eastbound,live sign
+district,940GZZLUFBY,Fulham Broadway Underground Station,inbound,yes,Westbound,live sign
+district,940GZZLUFBY,Fulham Broadway Underground Station,outbound,yes,Eastbound,opposite of live sign
+district,940GZZLUGTR,Gloucester Road Underground Station,inbound,yes,Westbound,live sign
+district,940GZZLUGTR,Gloucester Road Underground Station,outbound,yes,Eastbound,opposite of live sign
+district,940GZZLUGBY,Gunnersbury Underground Station,inbound,yes,Westbound,live sign
+district,940GZZLUGBY,Gunnersbury Underground Station,outbound,yes,Eastbound,opposite of live sign
+district,940GZZLUHSD,Hammersmith (Dist&Picc Line) Underground Station,inbound,yes,Westbound,live sign
+district,940GZZLUHSD,Hammersmith (Dist&Picc Line) Underground Station,outbound,yes,Eastbound,live sign
+district,940GZZLUHSK,High Street Kensington Underground Station,inbound,yes,Westbound,override: Circle's words on shared platforms
+district,940GZZLUHSK,High Street Kensington Underground Station,outbound,yes,Eastbound,override: Circle's words on shared platforms
+district,940GZZLUHCH,Hornchurch Underground Station,inbound,yes,Westbound,opposite of live sign
+district,940GZZLUHCH,Hornchurch Underground Station,outbound,yes,Eastbound,live sign
+district,940GZZLUKOY,Kensington (Olympia) Underground Station,inbound,no (terminus arrival side),Eastbound,only platform word
+district,940GZZLUKOY,Kensington (Olympia) Underground Station,outbound,yes,Eastbound,only platform word
+district,940GZZLUKWG,Kew Gardens Underground Station,inbound,yes,Westbound,live sign
+district,940GZZLUKWG,Kew Gardens Underground Station,outbound,yes,Eastbound,opposite of live sign
+district,940GZZLUMSH,Mansion House Underground Station,inbound,yes,Westbound,live sign
+district,940GZZLUMSH,Mansion House Underground Station,outbound,yes,Eastbound,live sign
+district,940GZZLUMED,Mile End Underground Station,inbound,yes,Westbound,live sign
+district,940GZZLUMED,Mile End Underground Station,outbound,yes,Eastbound,live sign
+district,940GZZLUMMT,Monument Underground Station,inbound,yes,Westbound,live sign
+district,940GZZLUMMT,Monument Underground Station,outbound,yes,Eastbound,live sign
+district,940GZZLUNHG,Notting Hill Gate Underground Station,inbound,yes,Westbound,shares Circle platform (inbound)
+district,940GZZLUNHG,Notting Hill Gate Underground Station,outbound,yes,Eastbound,shares Circle platform (outbound)
+district,940GZZLUPAC,Paddington Underground Station,inbound,yes,Westbound,opposite of station-data destinations
+district,940GZZLUPAC,Paddington Underground Station,outbound,yes,Eastbound,station-data destinations
+district,940GZZLUPSG,Parsons Green Underground Station,inbound,yes,Westbound,live sign
+district,940GZZLUPSG,Parsons Green Underground Station,outbound,yes,Eastbound,opposite of live sign
+district,940GZZLUPLW,Plaistow Underground Station,inbound,yes,Westbound,live sign
+district,940GZZLUPLW,Plaistow Underground Station,outbound,yes,Eastbound,live sign
+district,940GZZLUPYB,Putney Bridge Underground Station,inbound,yes,Westbound,live sign
+district,940GZZLUPYB,Putney Bridge Underground Station,outbound,yes,Eastbound,opposite of live sign
+district,940GZZLURVP,Ravenscourt Park Underground Station,inbound,yes,Westbound,live sign
+district,940GZZLURVP,Ravenscourt Park Underground Station,outbound,yes,Eastbound,live sign
+district,940GZZLURMD,Richmond Underground Station,inbound,no (terminus arrival side),Eastbound,only platform word
+district,940GZZLURMD,Richmond Underground Station,outbound,yes,Eastbound,only platform word
+district,940GZZLUSSQ,Sloane Square Underground Station,inbound,yes,Westbound,live sign
+district,940GZZLUSSQ,Sloane Square Underground Station,outbound,yes,Eastbound,live sign
+district,940GZZLUSKS,South Kensington Underground Station,inbound,yes,Westbound,live sign
+district,940GZZLUSKS,South Kensington Underground Station,outbound,yes,Eastbound,opposite of live sign
+district,940GZZLUSFS,Southfields Underground Station,inbound,yes,Westbound,live sign
+district,940GZZLUSFS,Southfields Underground Station,outbound,yes,Eastbound,opposite of live sign
+district,940GZZLUSJP,St. James's Park Underground Station,inbound,yes,Westbound,live sign
+district,940GZZLUSJP,St. James's Park Underground Station,outbound,yes,Eastbound,live sign
+district,940GZZLUSFB,Stamford Brook Underground Station,inbound,yes,Westbound,live sign
+district,940GZZLUSFB,Stamford Brook Underground Station,outbound,yes,Eastbound,opposite of live sign
+district,940GZZLUSGN,Stepney Green Underground Station,inbound,yes,Westbound,live sign
+district,940GZZLUSGN,Stepney Green Underground Station,outbound,yes,Eastbound,live sign
+district,940GZZLUTMP,Temple Underground Station,inbound,yes,Westbound,live sign
+district,940GZZLUTMP,Temple Underground Station,outbound,yes,Eastbound,live sign
+district,940GZZLUTWH,Tower Hill Underground Station,inbound,yes,Westbound,live sign
+district,940GZZLUTWH,Tower Hill Underground Station,outbound,yes,Eastbound,live sign
+district,940GZZLUTNG,Turnham Green Underground Station,inbound,yes,Westbound,live sign
+district,940GZZLUTNG,Turnham Green Underground Station,outbound,yes,Eastbound,opposite of live sign
+district,940GZZLUUPB,Upminster Bridge Underground Station,inbound,yes,Westbound,opposite of live sign
+district,940GZZLUUPB,Upminster Bridge Underground Station,outbound,yes,Eastbound,live sign
+district,940GZZLUUPM,Upminster Underground Station,inbound,yes,Westbound,station-data destinations
+district,940GZZLUUPM,Upminster Underground Station,outbound,no (terminus arrival side),Westbound,only platform word
+district,940GZZLUUPY,Upney Underground Station,inbound,yes,Westbound,live sign
+district,940GZZLUUPY,Upney Underground Station,outbound,yes,Eastbound,live sign
+district,940GZZLUUPK,Upton Park Underground Station,inbound,yes,Westbound,live sign
+district,940GZZLUUPK,Upton Park Underground Station,outbound,yes,Eastbound,live sign
+district,940GZZLUVIC,Victoria Underground Station,inbound,yes,Westbound,live sign
+district,940GZZLUVIC,Victoria Underground Station,outbound,yes,Eastbound,live sign
+district,940GZZLUWBN,West Brompton Underground Station,inbound,yes,Westbound,opposite of live sign
+district,940GZZLUWBN,West Brompton Underground Station,outbound,yes,Eastbound,live sign
+district,940GZZLUWHM,West Ham Underground Station,inbound,yes,Westbound,live sign
+district,940GZZLUWHM,West Ham Underground Station,outbound,yes,Eastbound,live sign
+district,940GZZLUWKN,West Kensington Underground Station,inbound,yes,Westbound,live sign
+district,940GZZLUWKN,West Kensington Underground Station,outbound,yes,Eastbound,live sign
+district,940GZZLUWSM,Westminster Underground Station,inbound,yes,Westbound,live sign
+district,940GZZLUWSM,Westminster Underground Station,outbound,yes,Eastbound,live sign
+district,940GZZLUWPL,Whitechapel Underground Station,inbound,yes,Westbound,live sign
+district,940GZZLUWPL,Whitechapel Underground Station,outbound,yes,Eastbound,live sign
+district,940GZZLUWIP,Wimbledon Park Underground Station,inbound,yes,Westbound,live sign
+district,940GZZLUWIP,Wimbledon Park Underground Station,outbound,yes,Eastbound,opposite of live sign
+district,940GZZLUWIM,Wimbledon Underground Station,inbound,no (terminus arrival side),Eastbound,only platform word
+district,940GZZLUWIM,Wimbledon Underground Station,outbound,yes,Eastbound,station-data destinations
+dlr,940GZZDLABR,Abbey Road DLR Station,inbound,yes,Northbound,live platform #
+dlr,940GZZDLABR,Abbey Road DLR Station,outbound,yes,Southbound,live platform #
+dlr,940GZZDLALL,All Saints DLR Station,inbound,yes,Northbound,live platform #
+dlr,940GZZDLALL,All Saints DLR Station,outbound,yes,Southbound,live platform #
+dlr,940GZZDLBNK,Bank DLR Station,inbound,no (terminus arrival side),Westbound,opposite of live platform #
+dlr,940GZZDLBNK,Bank DLR Station,outbound,yes,Eastbound,live platform #
+dlr,940GZZDLBEC,Beckton DLR Station,inbound,yes,Westbound,live platform #
+dlr,940GZZDLBEC,Beckton DLR Station,outbound,no (terminus arrival side),Westbound,only platform word
+dlr,940GZZDLBPK,Beckton Park DLR Station,inbound,yes,Westbound,live platform #
+dlr,940GZZDLBPK,Beckton Park DLR Station,outbound,yes,Eastbound,live platform #
+dlr,940GZZDLBLA,Blackwall DLR Station,inbound,yes,Westbound,live platform #
+dlr,940GZZDLBLA,Blackwall DLR Station,outbound,yes,Eastbound,live platform #
+dlr,940GZZDLBOW,Bow Church DLR Station,inbound,yes,Northbound,live platform #
+dlr,940GZZDLBOW,Bow Church DLR Station,outbound,yes,Southbound,live platform #
+dlr,940GZZDLCAN,Canary Wharf DLR Station,inbound,yes,Northbound,live platform #
+dlr,940GZZDLCAN,Canary Wharf DLR Station,outbound,yes,Southbound,live platform #
+dlr,940GZZDLCGT,Canning Town DLR Station,inbound,yes,Westbound,neighbours agree
+dlr,940GZZDLCGT,Canning Town DLR Station,outbound,yes,Eastbound,"override: junction, platform for Beckton (some Woolwich trains: Southbound)"
+dlr,940GZZDLCLA,Crossharbour DLR Station,inbound,yes,Northbound,live platform #
+dlr,940GZZDLCLA,Crossharbour DLR Station,outbound,yes,Southbound,live platform #
+dlr,940GZZDLCUS,Custom House (for ExCel) DLR Station,inbound,yes,Westbound,live platform #
+dlr,940GZZDLCUS,Custom House (for ExCel) DLR Station,outbound,yes,Eastbound,live platform #
+dlr,940GZZDLCUT,Cutty Sark (for Maritime Greenwich) DLR Station,inbound,yes,Northbound,live platform #
+dlr,940GZZDLCUT,Cutty Sark (for Maritime Greenwich) DLR Station,outbound,yes,Southbound,live platform #
+dlr,940GZZDLCYP,Cyprus DLR Station,inbound,yes,Westbound,live platform #
+dlr,940GZZDLCYP,Cyprus DLR Station,outbound,yes,Eastbound,live platform #
+dlr,940GZZDLDEP,Deptford Bridge DLR Station,inbound,yes,Northbound,live platform #
+dlr,940GZZDLDEP,Deptford Bridge DLR Station,outbound,yes,Southbound,live platform #
+dlr,940GZZDLDEV,Devons Road DLR Station,inbound,yes,Northbound,live platform #
+dlr,940GZZDLDEV,Devons Road DLR Station,outbound,yes,Southbound,live platform #
+dlr,940GZZDLEIN,East India DLR Station,inbound,yes,Westbound,live platform #
+dlr,940GZZDLEIN,East India DLR Station,outbound,yes,Eastbound,live platform #
+dlr,940GZZDLELV,Elverson Road DLR Station,inbound,yes,Northbound,live platform #
+dlr,940GZZDLELV,Elverson Road DLR Station,outbound,yes,Southbound,live platform #
+dlr,940GZZDLGAL,Gallions Reach DLR Station,inbound,yes,Westbound,live platform #
+dlr,940GZZDLGAL,Gallions Reach DLR Station,outbound,yes,Eastbound,live platform #
+dlr,940GZZDLGRE,Greenwich DLR Station,inbound,yes,Northbound,live platform #
+dlr,940GZZDLGRE,Greenwich DLR Station,outbound,yes,Southbound,live platform #
+dlr,940GZZDLHEQ,Heron Quays DLR Station,inbound,yes,Northbound,live platform #
+dlr,940GZZDLHEQ,Heron Quays DLR Station,outbound,yes,Southbound,live platform #
+dlr,940GZZDLISL,Island Gardens DLR Station,inbound,yes,Northbound,live platform #
+dlr,940GZZDLISL,Island Gardens DLR Station,outbound,yes,Southbound,live platform #
+dlr,940GZZDLKGV,King George V DLR Station,inbound,yes,Northbound,opposite of live platform #
+dlr,940GZZDLKGV,King George V DLR Station,outbound,yes,Southbound,live platform #
+dlr,940GZZDLLDP,Langdon Park DLR Station,inbound,yes,Northbound,live platform #
+dlr,940GZZDLLDP,Langdon Park DLR Station,outbound,yes,Southbound,live platform #
+dlr,940GZZDLLEW,Lewisham DLR Station,inbound,yes,Northbound,live platform #
+dlr,940GZZDLLEW,Lewisham DLR Station,outbound,no (terminus arrival side),Northbound,only platform word
+dlr,940GZZDLLIM,Limehouse DLR Station,inbound,yes,Westbound,live platform #
+dlr,940GZZDLLIM,Limehouse DLR Station,outbound,yes,Eastbound,live platform #
+dlr,940GZZDLLCA,London City Airport DLR Station,inbound,yes,Northbound,opposite of live platform #
+dlr,940GZZDLLCA,London City Airport DLR Station,outbound,yes,Southbound,live platform #
+dlr,940GZZDLMUD,Mudchute DLR Station,inbound,yes,Northbound,live platform #
+dlr,940GZZDLMUD,Mudchute DLR Station,outbound,yes,Southbound,live platform #
+dlr,940GZZDLPDK,Pontoon Dock DLR Station,inbound,yes,Northbound,live platform #
+dlr,940GZZDLPDK,Pontoon Dock DLR Station,outbound,yes,Southbound,live platform #
+dlr,940GZZDLPOP,Poplar DLR Station,inbound,yes,Northbound,"override: junction, platform for Stratford (Bank/Tower Gateway: Westbound)"
+dlr,940GZZDLPOP,Poplar DLR Station,outbound,yes,Eastbound,"override: junction, platform for Beckton (Canary Wharf: Southbound)"
+dlr,940GZZDLPRE,Prince Regent DLR Station,inbound,yes,Westbound,live platform #
+dlr,940GZZDLPRE,Prince Regent DLR Station,outbound,yes,Eastbound,live platform #
+dlr,940GZZDLPUD,Pudding Mill Lane DLR Station,inbound,yes,Eastbound,live platform #
+dlr,940GZZDLPUD,Pudding Mill Lane DLR Station,outbound,yes,Westbound,live platform #
+dlr,940GZZDLRAL,Royal Albert DLR Station,inbound,yes,Westbound,live platform #
+dlr,940GZZDLRAL,Royal Albert DLR Station,outbound,yes,Eastbound,live platform #
+dlr,940GZZDLRVC,Royal Victoria DLR Station,inbound,yes,Westbound,live platform #
+dlr,940GZZDLRVC,Royal Victoria DLR Station,outbound,yes,Eastbound,live platform #
+dlr,940GZZDLSHA,Shadwell DLR Station,inbound,yes,Westbound,live platform #
+dlr,940GZZDLSHA,Shadwell DLR Station,outbound,yes,Eastbound,live platform #
+dlr,940GZZDLSOQ,South Quay DLR Station,inbound,yes,Northbound,live platform #
+dlr,940GZZDLSOQ,South Quay DLR Station,outbound,yes,Southbound,live platform #
+dlr,940GZZDLSTL,Star Lane DLR Station,inbound,yes,Northbound,opposite of live platform #
+dlr,940GZZDLSTL,Star Lane DLR Station,outbound,yes,Southbound,live platform #
+dlr,940GZZDLSTD,Stratford DLR Station,inbound,yes,Northbound,live platform #
+dlr,940GZZDLSTD,Stratford DLR Station,outbound,yes,Southbound,"override: junction, platform for Woolwich Arsenal (Canary Wharf: Westbound)"
+dlr,940GZZDLSHS,Stratford High Street DLR Station,inbound,yes,Northbound,live platform #
+dlr,940GZZDLSHS,Stratford High Street DLR Station,outbound,yes,Southbound,live platform #
+dlr,940GZZDLSIT,Stratford International DLR Station,inbound,no (terminus arrival side),Southbound,only platform word
+dlr,940GZZDLSIT,Stratford International DLR Station,outbound,yes,Southbound,live platform #
+dlr,940GZZDLTWG,Tower Gateway DLR Station,inbound,no (terminus arrival side),Eastbound,only platform word
+dlr,940GZZDLTWG,Tower Gateway DLR Station,outbound,yes,Eastbound,live platform #
+dlr,940GZZDLWHM,West Ham DLR Station,inbound,yes,Northbound,opposite of live platform #
+dlr,940GZZDLWHM,West Ham DLR Station,outbound,yes,Southbound,live platform #
+dlr,940GZZDLWIQ,West India Quay DLR Station,inbound,yes,Northbound,"override: junction, platform for Stratford (Bank: Westbound)"
+dlr,940GZZDLWIQ,West India Quay DLR Station,outbound,yes,Southbound,live platform #
+dlr,940GZZDLWSV,West Silvertown DLR Station,inbound,yes,Northbound,live platform #
+dlr,940GZZDLWSV,West Silvertown DLR Station,outbound,yes,Southbound,live platform #
+dlr,940GZZDLWFE,Westferry DLR Station,inbound,yes,Westbound,live platform #
+dlr,940GZZDLWFE,Westferry DLR Station,outbound,yes,Eastbound,live platform #
+dlr,940GZZDLWLA,Woolwich Arsenal DLR Station,inbound,yes,Northbound,station-data destinations
+dlr,940GZZDLWLA,Woolwich Arsenal DLR Station,outbound,no (terminus arrival side),Northbound,only platform word
+elizabeth,910GABWDXR,Abbey Wood,inbound,no (terminus arrival side),Westbound,only platform word
+elizabeth,910GABWDXR,Abbey Wood,outbound,yes,Westbound,only platform word
+elizabeth,910GACTONML,Acton Main Line Rail Station,inbound,yes,Eastbound,live platform #
+elizabeth,910GACTONML,Acton Main Line Rail Station,outbound,yes,Westbound,live platform #
+elizabeth,910GBONDST,Bond Street,inbound,yes,Eastbound,live platform #
+elizabeth,910GBONDST,Bond Street,outbound,yes,Westbound,live platform #
+elizabeth,910GBRTWOOD,Brentwood Rail Station,inbound,yes,Eastbound,live platform #
+elizabeth,910GBRTWOOD,Brentwood Rail Station,outbound,yes,Westbound,live platform #
+elizabeth,910GBNHAM,Burnham (Berks) Rail Station,inbound,yes,Eastbound,live platform #
+elizabeth,910GBNHAM,Burnham (Berks) Rail Station,outbound,yes,Westbound,live platform #
+elizabeth,910GCANWHRF,Canary Wharf,inbound,yes,Eastbound,live platform #
+elizabeth,910GCANWHRF,Canary Wharf,outbound,yes,Westbound,live platform #
+elizabeth,910GCHDWLHT,Chadwell Heath Rail Station,inbound,yes,Eastbound,live platform #
+elizabeth,910GCHDWLHT,Chadwell Heath Rail Station,outbound,yes,Westbound,live platform #
+elizabeth,910GCUSTMHS,Custom House Rail Station,inbound,yes,Eastbound,live platform #
+elizabeth,910GCUSTMHS,Custom House Rail Station,outbound,yes,Westbound,live platform #
+elizabeth,910GEALINGB,Ealing Broadway Rail Station,inbound,yes,Eastbound,live platform #
+elizabeth,910GEALINGB,Ealing Broadway Rail Station,outbound,yes,Westbound,live platform #
+elizabeth,910GFRNDXR,Farringdon,inbound,yes,Eastbound,live platform #
+elizabeth,910GFRNDXR,Farringdon,outbound,yes,Westbound,live platform #
+elizabeth,910GFRSTGT,Forest Gate Rail Station,inbound,yes,Eastbound,live platform #
+elizabeth,910GFRSTGT,Forest Gate Rail Station,outbound,yes,Westbound,live platform #
+elizabeth,910GGIDEAPK,Gidea Park Rail Station,inbound,yes,Eastbound,live platform #
+elizabeth,910GGIDEAPK,Gidea Park Rail Station,outbound,yes,Westbound,live platform #
+elizabeth,910GGODMAYS,Goodmayes Rail Station,inbound,yes,Eastbound,live platform #
+elizabeth,910GGODMAYS,Goodmayes Rail Station,outbound,yes,Westbound,live platform #
+elizabeth,910GHANWELL,Hanwell Rail Station,inbound,yes,Eastbound,live platform #
+elizabeth,910GHANWELL,Hanwell Rail Station,outbound,yes,Westbound,live platform #
+elizabeth,910GHRLDWOD,Harold Wood Rail Station,inbound,yes,Eastbound,live platform #
+elizabeth,910GHRLDWOD,Harold Wood Rail Station,outbound,yes,Westbound,live platform #
+elizabeth,910GHAYESAH,Hayes & Harlington Rail Station,inbound,yes,Eastbound,live platform #
+elizabeth,910GHAYESAH,Hayes & Harlington Rail Station,outbound,yes,Westbound,live platform #
+elizabeth,910GHTRWTM4,Heathrow Terminal 4 Rail Station,inbound,yes,Westbound,only platform word
+elizabeth,910GHTRWTM4,Heathrow Terminal 4 Rail Station,outbound,no (terminus arrival side),Westbound,only platform word
+elizabeth,910GHTRWTM5,Heathrow Terminal 5 Rail Station,inbound,yes,Eastbound,only platform word
+elizabeth,910GHTRWTM5,Heathrow Terminal 5 Rail Station,outbound,no (terminus arrival side),Eastbound,only platform word
+elizabeth,910GHTRWAPT,Heathrow Terminals 2 & 3 Rail Station,inbound,yes,Eastbound,live platform #
+elizabeth,910GHTRWAPT,Heathrow Terminals 2 & 3 Rail Station,outbound,yes,Westbound,live platform #
+elizabeth,910GILFORD,Ilford Rail Station,inbound,yes,Eastbound,neighbours agree
+elizabeth,910GILFORD,Ilford Rail Station,outbound,yes,Westbound,neighbours agree
+elizabeth,910GIVER,Iver Rail Station,inbound,yes,Eastbound,live platform #
+elizabeth,910GIVER,Iver Rail Station,outbound,yes,Westbound,live platform #
+elizabeth,910GLANGLEY,Langley (Berks) Rail Station,inbound,yes,Eastbound,live platform #
+elizabeth,910GLANGLEY,Langley (Berks) Rail Station,outbound,yes,Westbound,live platform #
+elizabeth,910GLIVSTLL,Liverpool Street,inbound,yes,Eastbound,live platform #
+elizabeth,910GLIVSTLL,Liverpool Street,outbound,yes,Westbound,live platform #
+elizabeth,910GLIVST,London Liverpool Street Rail Station,inbound,yes,Eastbound,only platform word
+elizabeth,910GLIVST,London Liverpool Street Rail Station,outbound,no (terminus arrival side),Eastbound,only platform word
+elizabeth,910GPADTON,London Paddington Rail Station,inbound,no (terminus arrival side),Westbound,only platform word
+elizabeth,910GPADTON,London Paddington Rail Station,outbound,yes,Westbound,only platform word
+elizabeth,910GMDNHEAD,Maidenhead Rail Station,inbound,yes,Eastbound,live platform #
+elizabeth,910GMDNHEAD,Maidenhead Rail Station,outbound,yes,Westbound,live platform #
+elizabeth,910GMANRPK,Manor Park Rail Station,inbound,yes,Eastbound,live platform #
+elizabeth,910GMANRPK,Manor Park Rail Station,outbound,yes,Westbound,live platform #
+elizabeth,910GMRYLAND,Maryland Rail Station,inbound,yes,Eastbound,live platform #
+elizabeth,910GMRYLAND,Maryland Rail Station,outbound,yes,Westbound,live platform #
+elizabeth,910GPADTLL,Paddington,inbound,yes,Eastbound,live platform #
+elizabeth,910GPADTLL,Paddington,outbound,yes,Westbound,live platform #
+elizabeth,910GRDNGSTN,Reading Rail Station,inbound,yes,Eastbound,only platform word
+elizabeth,910GRDNGSTN,Reading Rail Station,outbound,no (terminus arrival side),Eastbound,only platform word
+elizabeth,910GROMFORD,Romford Rail Station,inbound,yes,Eastbound,station-data destinations
+elizabeth,910GROMFORD,Romford Rail Station,outbound,yes,Westbound,neighbours agree
+elizabeth,910GSVNKNGS,Seven Kings Rail Station,inbound,yes,Eastbound,station-data destinations
+elizabeth,910GSVNKNGS,Seven Kings Rail Station,outbound,yes,Westbound,opposite of station-data destinations
+elizabeth,910GSHENFLD,Shenfield Rail Station,inbound,no (terminus arrival side),Westbound,only platform word
+elizabeth,910GSHENFLD,Shenfield Rail Station,outbound,yes,Westbound,only platform word
+elizabeth,910GSLOUGH,Slough Rail Station,inbound,yes,Eastbound,live platform #
+elizabeth,910GSLOUGH,Slough Rail Station,outbound,yes,Westbound,live platform #
+elizabeth,910GSTHALL,Southall Rail Station,inbound,yes,Eastbound,live platform #
+elizabeth,910GSTHALL,Southall Rail Station,outbound,yes,Westbound,live platform #
+elizabeth,910GSTFD,Stratford (London) Rail Station,inbound,yes,Eastbound,opposite of station-data destinations
+elizabeth,910GSTFD,Stratford (London) Rail Station,outbound,yes,Westbound,station-data destinations
+elizabeth,910GTAPLOW,Taplow Rail Station,inbound,yes,Eastbound,live platform #
+elizabeth,910GTAPLOW,Taplow Rail Station,outbound,yes,Westbound,live platform #
+elizabeth,910GTOTCTRD,Tottenham Court Road,inbound,yes,Eastbound,live platform #
+elizabeth,910GTOTCTRD,Tottenham Court Road,outbound,yes,Westbound,live platform #
+elizabeth,910GTWYFORD,Twyford Rail Station,inbound,yes,Eastbound,live platform #
+elizabeth,910GTWYFORD,Twyford Rail Station,outbound,yes,Westbound,live platform #
+elizabeth,910GWDRYTON,West Drayton Rail Station,inbound,yes,Eastbound,live platform #
+elizabeth,910GWDRYTON,West Drayton Rail Station,outbound,yes,Westbound,live platform #
+elizabeth,910GWEALING,West Ealing Rail Station,inbound,yes,Eastbound,live platform #
+elizabeth,910GWEALING,West Ealing Rail Station,outbound,yes,Westbound,live platform #
+elizabeth,910GWCHAPXR,Whitechapel,inbound,yes,Eastbound,live platform #
+elizabeth,910GWCHAPXR,Whitechapel,outbound,yes,Westbound,live platform #
+elizabeth,910GWOLWXR,Woolwich,inbound,yes,Eastbound,live platform #
+elizabeth,910GWOLWXR,Woolwich,outbound,yes,Westbound,live platform #
+hammersmith-city,940GZZLUADE,Aldgate East Underground Station,inbound,yes,Westbound,live sign
+hammersmith-city,940GZZLUADE,Aldgate East Underground Station,outbound,yes,Eastbound,live sign
+hammersmith-city,940GZZLUBST,Baker Street Underground Station,inbound,yes,Westbound,live sign
+hammersmith-city,940GZZLUBST,Baker Street Underground Station,outbound,yes,Eastbound,live sign
+hammersmith-city,940GZZLUBBN,Barbican Underground Station,inbound,yes,Westbound,live sign
+hammersmith-city,940GZZLUBBN,Barbican Underground Station,outbound,yes,Eastbound,live sign
+hammersmith-city,940GZZLUBKG,Barking Underground Station,inbound,yes,Westbound,neighbours agree
+hammersmith-city,940GZZLUBKG,Barking Underground Station,outbound,no (terminus arrival side),Eastbound,neighbours agree
+hammersmith-city,940GZZLUBWR,Bow Road Underground Station,inbound,yes,Westbound,live sign
+hammersmith-city,940GZZLUBWR,Bow Road Underground Station,outbound,yes,Eastbound,live sign
+hammersmith-city,940GZZLUBBB,Bromley-by-Bow Underground Station,inbound,yes,Westbound,live sign
+hammersmith-city,940GZZLUBBB,Bromley-by-Bow Underground Station,outbound,yes,Eastbound,live sign
+hammersmith-city,940GZZLUEHM,East Ham Underground Station,inbound,yes,Westbound,opposite of live sign
+hammersmith-city,940GZZLUEHM,East Ham Underground Station,outbound,yes,Eastbound,live sign
+hammersmith-city,940GZZLUERC,Edgware Road (Circle Line) Underground Station,inbound,yes,Westbound,live sign
+hammersmith-city,940GZZLUERC,Edgware Road (Circle Line) Underground Station,outbound,yes,Eastbound,live sign
+hammersmith-city,940GZZLUESQ,Euston Square Underground Station,inbound,yes,Westbound,live sign
+hammersmith-city,940GZZLUESQ,Euston Square Underground Station,outbound,yes,Eastbound,live sign
+hammersmith-city,940GZZLUFCN,Farringdon Underground Station,inbound,yes,Westbound,live sign
+hammersmith-city,940GZZLUFCN,Farringdon Underground Station,outbound,yes,Eastbound,live sign
+hammersmith-city,940GZZLUGHK,Goldhawk Road Underground Station,inbound,yes,Westbound,live sign
+hammersmith-city,940GZZLUGHK,Goldhawk Road Underground Station,outbound,yes,Eastbound,opposite of live sign
+hammersmith-city,940GZZLUGPS,Great Portland Street Underground Station,inbound,yes,Westbound,live sign
+hammersmith-city,940GZZLUGPS,Great Portland Street Underground Station,outbound,yes,Eastbound,live sign
+hammersmith-city,940GZZLUHSC,Hammersmith (H&C Line) Underground Station,inbound,no (terminus arrival side),Eastbound,only platform word
+hammersmith-city,940GZZLUHSC,Hammersmith (H&C Line) Underground Station,outbound,yes,Eastbound,station-data destinations
+hammersmith-city,940GZZLUKSX,King's Cross St. Pancras Underground Station,inbound,yes,Westbound,live sign
+hammersmith-city,940GZZLUKSX,King's Cross St. Pancras Underground Station,outbound,yes,Eastbound,live sign
+hammersmith-city,940GZZLULAD,Ladbroke Grove Underground Station,inbound,yes,Westbound,live sign
+hammersmith-city,940GZZLULAD,Ladbroke Grove Underground Station,outbound,yes,Eastbound,opposite of live sign
+hammersmith-city,940GZZLULRD,Latimer Road Underground Station,inbound,yes,Westbound,live sign
+hammersmith-city,940GZZLULRD,Latimer Road Underground Station,outbound,yes,Eastbound,opposite of live sign
+hammersmith-city,940GZZLULVT,Liverpool Street Underground Station,inbound,yes,Westbound,live sign
+hammersmith-city,940GZZLULVT,Liverpool Street Underground Station,outbound,yes,Eastbound,live sign
+hammersmith-city,940GZZLUMED,Mile End Underground Station,inbound,yes,Westbound,live sign
+hammersmith-city,940GZZLUMED,Mile End Underground Station,outbound,yes,Eastbound,live sign
+hammersmith-city,940GZZLUMGT,Moorgate Underground Station,inbound,yes,Westbound,live sign
+hammersmith-city,940GZZLUMGT,Moorgate Underground Station,outbound,yes,Eastbound,live sign
+hammersmith-city,940GZZLUPAH,Paddington (H&C Line)-Underground,inbound,yes,Westbound,live sign
+hammersmith-city,940GZZLUPAH,Paddington (H&C Line)-Underground,outbound,yes,Eastbound,live sign
+hammersmith-city,940GZZLUPLW,Plaistow Underground Station,inbound,yes,Westbound,live sign
+hammersmith-city,940GZZLUPLW,Plaistow Underground Station,outbound,yes,Eastbound,live sign
+hammersmith-city,940GZZLURYO,Royal Oak Underground Station,inbound,yes,Westbound,live sign
+hammersmith-city,940GZZLURYO,Royal Oak Underground Station,outbound,yes,Eastbound,live sign
+hammersmith-city,940GZZLUSBM,Shepherd's Bush Market Underground Station,inbound,yes,Westbound,live sign
+hammersmith-city,940GZZLUSBM,Shepherd's Bush Market Underground Station,outbound,yes,Eastbound,opposite of live sign
+hammersmith-city,940GZZLUSGN,Stepney Green Underground Station,inbound,yes,Westbound,live sign
+hammersmith-city,940GZZLUSGN,Stepney Green Underground Station,outbound,yes,Eastbound,live sign
+hammersmith-city,940GZZLUUPK,Upton Park Underground Station,inbound,yes,Westbound,opposite of live sign
+hammersmith-city,940GZZLUUPK,Upton Park Underground Station,outbound,yes,Eastbound,live sign
+hammersmith-city,940GZZLUWHM,West Ham Underground Station,inbound,yes,Westbound,live sign
+hammersmith-city,940GZZLUWHM,West Ham Underground Station,outbound,yes,Eastbound,live sign
+hammersmith-city,940GZZLUWSP,Westbourne Park Underground Station,inbound,yes,Westbound,live sign
+hammersmith-city,940GZZLUWSP,Westbourne Park Underground Station,outbound,yes,Eastbound,live sign
+hammersmith-city,940GZZLUWPL,Whitechapel Underground Station,inbound,yes,Westbound,live sign
+hammersmith-city,940GZZLUWPL,Whitechapel Underground Station,outbound,yes,Eastbound,live sign
+hammersmith-city,940GZZLUWLA,Wood Lane Underground Station,inbound,yes,Westbound,live sign
+hammersmith-city,940GZZLUWLA,Wood Lane Underground Station,outbound,yes,Eastbound,opposite of live sign
+jubilee,940GZZLUBST,Baker Street Underground Station,inbound,yes,Northbound,live sign
+jubilee,940GZZLUBST,Baker Street Underground Station,outbound,yes,Southbound,live sign
+jubilee,940GZZLUBMY,Bermondsey Underground Station,inbound,yes,Westbound,live sign
+jubilee,940GZZLUBMY,Bermondsey Underground Station,outbound,yes,Eastbound,live sign
+jubilee,940GZZLUBND,Bond Street Underground Station,inbound,yes,Northbound,live sign
+jubilee,940GZZLUBND,Bond Street Underground Station,outbound,yes,Southbound,live sign
+jubilee,940GZZLUCWR,Canada Water Underground Station,inbound,yes,Westbound,live sign
+jubilee,940GZZLUCWR,Canada Water Underground Station,outbound,yes,Eastbound,live sign
+jubilee,940GZZLUCYF,Canary Wharf Underground Station,inbound,yes,Westbound,live sign
+jubilee,940GZZLUCYF,Canary Wharf Underground Station,outbound,yes,Eastbound,live sign
+jubilee,940GZZLUCGT,Canning Town Underground Station,inbound,yes,Westbound,live sign
+jubilee,940GZZLUCGT,Canning Town Underground Station,outbound,yes,Eastbound,live sign
+jubilee,940GZZLUCPK,Canons Park Underground Station,inbound,yes,Northbound,live sign
+jubilee,940GZZLUCPK,Canons Park Underground Station,outbound,yes,Southbound,opposite of live sign
+jubilee,940GZZLUDOH,Dollis Hill Underground Station,inbound,yes,Northbound,live sign
+jubilee,940GZZLUDOH,Dollis Hill Underground Station,outbound,yes,Southbound,live sign
+jubilee,940GZZLUFYR,Finchley Road Underground Station,inbound,yes,Northbound,live sign
+jubilee,940GZZLUFYR,Finchley Road Underground Station,outbound,yes,Southbound,live sign
+jubilee,940GZZLUGPK,Green Park Underground Station,inbound,yes,Northbound,live sign
+jubilee,940GZZLUGPK,Green Park Underground Station,outbound,yes,Southbound,live sign
+jubilee,940GZZLUKBN,Kilburn Underground Station,inbound,yes,Northbound,live sign
+jubilee,940GZZLUKBN,Kilburn Underground Station,outbound,yes,Southbound,live sign
+jubilee,940GZZLUKBY,Kingsbury Underground Station,inbound,yes,Northbound,live sign
+jubilee,940GZZLUKBY,Kingsbury Underground Station,outbound,yes,Southbound,live sign
+jubilee,940GZZLULNB,London Bridge Underground Station,inbound,yes,Westbound,live sign
+jubilee,940GZZLULNB,London Bridge Underground Station,outbound,yes,Eastbound,live sign
+jubilee,940GZZLUNDN,Neasden Underground Station,inbound,yes,Northbound,live sign
+jubilee,940GZZLUNDN,Neasden Underground Station,outbound,yes,Southbound,live sign
+jubilee,940GZZLUNGW,North Greenwich Underground Station,inbound,yes,Westbound,live sign
+jubilee,940GZZLUNGW,North Greenwich Underground Station,outbound,yes,Eastbound,live sign
+jubilee,940GZZLUQBY,Queensbury Underground Station,inbound,yes,Northbound,live sign
+jubilee,940GZZLUQBY,Queensbury Underground Station,outbound,yes,Southbound,live sign
+jubilee,940GZZLUSWK,Southwark Underground Station,inbound,yes,Westbound,live sign
+jubilee,940GZZLUSWK,Southwark Underground Station,outbound,yes,Eastbound,live sign
+jubilee,940GZZLUSJW,St. John's Wood Underground Station,inbound,yes,Northbound,live sign
+jubilee,940GZZLUSJW,St. John's Wood Underground Station,outbound,yes,Southbound,live sign
+jubilee,940GZZLUSTM,Stanmore Underground Station,inbound,no (terminus arrival side),Southbound,only platform word
+jubilee,940GZZLUSTM,Stanmore Underground Station,outbound,yes,Southbound,station-data destinations
+jubilee,940GZZLUSTD,Stratford Underground Station,inbound,yes,Westbound,station-data destinations
+jubilee,940GZZLUSTD,Stratford Underground Station,outbound,no (terminus arrival side),Westbound,only platform word
+jubilee,940GZZLUSWC,Swiss Cottage Underground Station,inbound,yes,Northbound,live sign
+jubilee,940GZZLUSWC,Swiss Cottage Underground Station,outbound,yes,Southbound,live sign
+jubilee,940GZZLUWLO,Waterloo Underground Station,inbound,yes,Westbound,live sign
+jubilee,940GZZLUWLO,Waterloo Underground Station,outbound,yes,Eastbound,live sign
+jubilee,940GZZLUWYP,Wembley Park Underground Station,inbound,yes,Northbound,live sign
+jubilee,940GZZLUWYP,Wembley Park Underground Station,outbound,yes,Southbound,live sign
+jubilee,940GZZLUWHM,West Ham Underground Station,inbound,yes,Westbound,opposite of live sign
+jubilee,940GZZLUWHM,West Ham Underground Station,outbound,yes,Eastbound,live sign
+jubilee,940GZZLUWHP,West Hampstead Underground Station,inbound,yes,Northbound,live sign
+jubilee,940GZZLUWHP,West Hampstead Underground Station,outbound,yes,Southbound,live sign
+jubilee,940GZZLUWSM,Westminster Underground Station,inbound,yes,Westbound,live sign
+jubilee,940GZZLUWSM,Westminster Underground Station,outbound,yes,Eastbound,live sign
+jubilee,940GZZLUWIG,Willesden Green Underground Station,inbound,yes,Northbound,live sign
+jubilee,940GZZLUWIG,Willesden Green Underground Station,outbound,yes,Southbound,live sign
+liberty,910GEMRSPKH,Emerson Park Rail Station,inbound,yes,Westbound,"override: single platform, towards Romford"
+liberty,910GEMRSPKH,Emerson Park Rail Station,outbound,yes,Eastbound,"override: single platform, towards Upminster"
+liberty,910GROMFORD,Romford Rail Station,inbound,no (terminus arrival side),Eastbound,only platform word
+liberty,910GROMFORD,Romford Rail Station,outbound,yes,Eastbound,station-data destinations
+liberty,910GUPMNSTR,Upminster Rail Station,inbound,yes,Westbound,only platform word
+liberty,910GUPMNSTR,Upminster Rail Station,outbound,no (terminus arrival side),Westbound,only platform word
+lioness,910GBUSHYDC,Bushey Rail Station,inbound,yes,Southbound,neighbours agree
+lioness,910GBUSHYDC,Bushey Rail Station,outbound,yes,Northbound,neighbours agree
+lioness,910GCRPNDPK,Carpenders Park Rail Station,inbound,yes,Southbound,live platform #
+lioness,910GCRPNDPK,Carpenders Park Rail Station,outbound,yes,Northbound,live platform #
+lioness,910GHARLSDN,Harlesden Rail Station,inbound,yes,Southbound,live platform #
+lioness,910GHARLSDN,Harlesden Rail Station,outbound,yes,Northbound,live platform #
+lioness,910GHROW,Harrow & Wealdstone Rail Station,inbound,yes,Southbound,live platform #
+lioness,910GHROW,Harrow & Wealdstone Rail Station,outbound,yes,Northbound,live platform #
+lioness,910GHTCHEND,Hatch End Rail Station,inbound,yes,Southbound,live platform #
+lioness,910GHTCHEND,Hatch End Rail Station,outbound,yes,Northbound,live platform #
+lioness,910GHEDSTNL,Headstone Lane Rail Station,inbound,yes,Southbound,live platform #
+lioness,910GHEDSTNL,Headstone Lane Rail Station,outbound,yes,Northbound,live platform #
+lioness,910GKENSLG,Kensal Green Rail Station,inbound,yes,Southbound,live platform #
+lioness,910GKENSLG,Kensal Green Rail Station,outbound,yes,Northbound,live platform #
+lioness,910GKTON,Kenton Rail Station,inbound,yes,Southbound,live platform #
+lioness,910GKTON,Kenton Rail Station,outbound,yes,Northbound,live platform #
+lioness,910GKLBRNHR,Kilburn High Road Rail Station,inbound,yes,Southbound,live platform #
+lioness,910GKLBRNHR,Kilburn High Road Rail Station,outbound,yes,Northbound,live platform #
+lioness,910GEUSTON,London Euston Rail Station,inbound,no (terminus arrival side),Northbound,only platform word
+lioness,910GEUSTON,London Euston Rail Station,outbound,yes,Northbound,station-data destinations
+lioness,910GNWEMBLY,North Wembley Rail Station,inbound,yes,Southbound,live platform #
+lioness,910GNWEMBLY,North Wembley Rail Station,outbound,yes,Northbound,live platform #
+lioness,910GQPRK,Queens Park (London) Rail Station,inbound,yes,Southbound,live platform #
+lioness,910GQPRK,Queens Park (London) Rail Station,outbound,yes,Northbound,live platform #
+lioness,910GSHMPSTD,South Hampstead Rail Station,inbound,yes,Southbound,live platform #
+lioness,910GSHMPSTD,South Hampstead Rail Station,outbound,yes,Northbound,live platform #
+lioness,910GSKENTON,South Kenton Rail Station,inbound,yes,Southbound,live platform #
+lioness,910GSKENTON,South Kenton Rail Station,outbound,yes,Northbound,live platform #
+lioness,910GSTNBGPK,Stonebridge Park Rail Station,inbound,yes,Southbound,live platform #
+lioness,910GSTNBGPK,Stonebridge Park Rail Station,outbound,yes,Northbound,live platform #
+lioness,910GWATFDHS,Watford High Street Rail Station,inbound,yes,Southbound,live platform #
+lioness,910GWATFDHS,Watford High Street Rail Station,outbound,yes,Northbound,live platform #
+lioness,910GWATFJDC,Watford Junction Rail Station,inbound,yes,Southbound,neighbours agree
+lioness,910GWATFJDC,Watford Junction Rail Station,outbound,no (terminus arrival side),Northbound,neighbours agree
+lioness,910GWMBY,Wembley Central Rail Station,inbound,yes,Southbound,live platform #
+lioness,910GWMBY,Wembley Central Rail Station,outbound,yes,Northbound,live platform #
+lioness,910GWLSDJHL,Willesden Junction Rail Station,inbound,yes,Southbound,live platform #
+lioness,910GWLSDJHL,Willesden Junction Rail Station,outbound,yes,Northbound,live platform #
+metropolitan,940GZZLUALD,Aldgate Underground Station,inbound,yes,Northbound,only platform word
+metropolitan,940GZZLUALD,Aldgate Underground Station,outbound,no (terminus arrival side),Northbound,only platform word
+metropolitan,940GZZLUAMS,Amersham Underground Station,inbound,no (terminus arrival side),Southbound,only platform word
+metropolitan,940GZZLUAMS,Amersham Underground Station,outbound,yes,Southbound,only platform word
+metropolitan,940GZZLUBST,Baker Street Underground Station,inbound,yes,Northbound,opposite of live sign
+metropolitan,940GZZLUBST,Baker Street Underground Station,outbound,yes,Southbound,live sign
+metropolitan,940GZZLUBBN,Barbican Underground Station,inbound,yes,Westbound,opposite of live sign
+metropolitan,940GZZLUBBN,Barbican Underground Station,outbound,yes,Eastbound,live sign
+metropolitan,940GZZLUCAL,Chalfont & Latimer Underground Station,inbound,yes,Northbound,override: live survey sign (station data misled)
+metropolitan,940GZZLUCAL,Chalfont & Latimer Underground Station,outbound,yes,Southbound,override: opposite of live survey sign
+metropolitan,940GZZLUCSM,Chesham Underground Station,inbound,no (terminus arrival side),Southbound,only platform word
+metropolitan,940GZZLUCSM,Chesham Underground Station,outbound,yes,Southbound,only platform word
+metropolitan,940GZZLUCYD,Chorleywood Underground Station,inbound,yes,Northbound,neighbours agree
+metropolitan,940GZZLUCYD,Chorleywood Underground Station,outbound,yes,Southbound,neighbours agree
+metropolitan,940GZZLUCXY,Croxley Underground Station,inbound,yes,Northbound,live sign
+metropolitan,940GZZLUCXY,Croxley Underground Station,outbound,yes,Southbound,opposite of live sign
+metropolitan,940GZZLUEAE,Eastcote Underground Station,inbound,yes,Westbound,live sign
+metropolitan,940GZZLUEAE,Eastcote Underground Station,outbound,yes,Eastbound,opposite of live sign
+metropolitan,940GZZLUESQ,Euston Square Underground Station,inbound,yes,Westbound,opposite of live sign
+metropolitan,940GZZLUESQ,Euston Square Underground Station,outbound,yes,Eastbound,live sign
+metropolitan,940GZZLUFCN,Farringdon Underground Station,inbound,yes,Westbound,opposite of live sign
+metropolitan,940GZZLUFCN,Farringdon Underground Station,outbound,yes,Eastbound,live sign
+metropolitan,940GZZLUFYR,Finchley Road Underground Station,inbound,yes,Northbound,live sign
+metropolitan,940GZZLUFYR,Finchley Road Underground Station,outbound,yes,Southbound,live sign
+metropolitan,940GZZLUGPS,Great Portland Street Underground Station,inbound,yes,Westbound,opposite of live sign
+metropolitan,940GZZLUGPS,Great Portland Street Underground Station,outbound,yes,Eastbound,live sign
+metropolitan,940GZZLUHOH,Harrow-on-the-Hill Underground Station,inbound,yes,Northbound,live sign
+metropolitan,940GZZLUHOH,Harrow-on-the-Hill Underground Station,outbound,yes,Southbound,live sign
+metropolitan,940GZZLUHGD,Hillingdon Underground Station,inbound,yes,Westbound,live sign
+metropolitan,940GZZLUHGD,Hillingdon Underground Station,outbound,yes,Eastbound,opposite of live sign
+metropolitan,940GZZLUICK,Ickenham Underground Station,inbound,yes,Westbound,live sign
+metropolitan,940GZZLUICK,Ickenham Underground Station,outbound,yes,Eastbound,opposite of live sign
+metropolitan,940GZZLUKSX,King's Cross St. Pancras Underground Station,inbound,yes,Westbound,opposite of live sign
+metropolitan,940GZZLUKSX,King's Cross St. Pancras Underground Station,outbound,yes,Eastbound,live sign
+metropolitan,940GZZLULVT,Liverpool Street Underground Station,inbound,yes,Westbound,opposite of live sign
+metropolitan,940GZZLULVT,Liverpool Street Underground Station,outbound,yes,Eastbound,live sign
+metropolitan,940GZZLUMPK,Moor Park Underground Station,inbound,yes,Northbound,live sign
+metropolitan,940GZZLUMPK,Moor Park Underground Station,outbound,yes,Southbound,opposite of live sign
+metropolitan,940GZZLUMGT,Moorgate Underground Station,inbound,yes,Westbound,opposite of live sign
+metropolitan,940GZZLUMGT,Moorgate Underground Station,outbound,yes,Eastbound,live sign
+metropolitan,940GZZLUNHA,North Harrow Underground Station,inbound,yes,Northbound,opposite of live sign
+metropolitan,940GZZLUNHA,North Harrow Underground Station,outbound,yes,Southbound,live sign
+metropolitan,940GZZLUNKP,Northwick Park Underground Station,inbound,yes,Northbound,live sign
+metropolitan,940GZZLUNKP,Northwick Park Underground Station,outbound,yes,Southbound,opposite of live sign
+metropolitan,940GZZLUNWH,Northwood Hills Underground Station,inbound,yes,Northbound,live sign
+metropolitan,940GZZLUNWH,Northwood Hills Underground Station,outbound,yes,Southbound,opposite of live sign
+metropolitan,940GZZLUNOW,Northwood Underground Station,inbound,yes,Northbound,live sign
+metropolitan,940GZZLUNOW,Northwood Underground Station,outbound,yes,Southbound,opposite of live sign
+metropolitan,940GZZLUPNR,Pinner Underground Station,inbound,yes,Northbound,neighbours agree
+metropolitan,940GZZLUPNR,Pinner Underground Station,outbound,yes,Southbound,neighbours agree
+metropolitan,940GZZLUPRD,Preston Road Underground Station,inbound,yes,Northbound,live sign
+metropolitan,940GZZLUPRD,Preston Road Underground Station,outbound,yes,Southbound,live sign
+metropolitan,940GZZLURYL,Rayners Lane Underground Station,inbound,yes,Westbound,live sign
+metropolitan,940GZZLURYL,Rayners Lane Underground Station,outbound,yes,Eastbound,opposite of live sign
+metropolitan,940GZZLURKW,Rickmansworth Underground Station,inbound,yes,Northbound,neighbours agree
+metropolitan,940GZZLURKW,Rickmansworth Underground Station,outbound,yes,Southbound,neighbours agree
+metropolitan,940GZZLURSM,Ruislip Manor Underground Station,inbound,yes,Westbound,live sign
+metropolitan,940GZZLURSM,Ruislip Manor Underground Station,outbound,yes,Eastbound,opposite of live sign
+metropolitan,940GZZLURSP,Ruislip Underground Station,inbound,yes,Westbound,live sign
+metropolitan,940GZZLURSP,Ruislip Underground Station,outbound,yes,Eastbound,opposite of live sign
+metropolitan,940GZZLUUXB,Uxbridge Underground Station,inbound,no (terminus arrival side),Eastbound,only platform word
+metropolitan,940GZZLUUXB,Uxbridge Underground Station,outbound,yes,Eastbound,only platform word
+metropolitan,940GZZLUWAF,Watford Underground Station,inbound,no (terminus arrival side),Southbound,only platform word
+metropolitan,940GZZLUWAF,Watford Underground Station,outbound,yes,Southbound,only platform word
+metropolitan,940GZZLUWYP,Wembley Park Underground Station,inbound,yes,Northbound,live sign
+metropolitan,940GZZLUWYP,Wembley Park Underground Station,outbound,yes,Southbound,live sign
+metropolitan,940GZZLUWHW,West Harrow Underground Station,inbound,yes,Northbound,live sign
+metropolitan,940GZZLUWHW,West Harrow Underground Station,outbound,yes,Southbound,opposite of live sign
+metropolitan,940GZZLUWIG,Willesden Green Underground Station,outbound,yes,Southbound,live sign
+mildmay,910GACTNCTL,Acton Central Rail Station,inbound,yes,Eastbound,live platform #
+mildmay,910GACTNCTL,Acton Central Rail Station,outbound,yes,Westbound,live platform #
+mildmay,910GBRBYPK,Brondesbury Park Rail Station,inbound,yes,Eastbound,live platform #
+mildmay,910GBRBYPK,Brondesbury Park Rail Station,outbound,yes,Westbound,live platform #
+mildmay,910GBRBY,Brondesbury Rail Station,inbound,yes,Eastbound,live platform #
+mildmay,910GBRBY,Brondesbury Rail Station,outbound,yes,Westbound,live platform #
+mildmay,910GCLDNNRB,Caledonian Road & Barnsbury Rail Station,inbound,yes,Eastbound,live platform #
+mildmay,910GCLDNNRB,Caledonian Road & Barnsbury Rail Station,outbound,yes,Westbound,live platform #
+mildmay,910GCMDNRD,Camden Road Rail Station,inbound,yes,Eastbound,live platform #
+mildmay,910GCMDNRD,Camden Road Rail Station,outbound,yes,Westbound,live platform #
+mildmay,910GCNNB,Canonbury Rail Station,inbound,yes,Eastbound,live platform #
+mildmay,910GCNNB,Canonbury Rail Station,outbound,yes,Westbound,live platform #
+mildmay,910GCLPHMJ1,Clapham Junction Rail Station,inbound,yes,Eastbound,station-data destinations
+mildmay,910GCLPHMJC,Clapham Junction Rail Station,outbound,no (terminus arrival side),Southbound,neighbours agree
+mildmay,910GDALSKLD,Dalston Kingsland Rail Station,inbound,yes,Eastbound,live platform #
+mildmay,910GDALSKLD,Dalston Kingsland Rail Station,outbound,yes,Westbound,live platform #
+mildmay,910GFNCHLYR,Finchley Road & Frognal Rail Station,inbound,yes,Eastbound,live platform #
+mildmay,910GFNCHLYR,Finchley Road & Frognal Rail Station,outbound,yes,Westbound,live platform #
+mildmay,910GGOSPLOK,Gospel Oak Rail Station,inbound,yes,Eastbound,live platform #
+mildmay,910GGOSPLOK,Gospel Oak Rail Station,outbound,yes,Westbound,live platform #
+mildmay,910GGNRSBRY,Gunnersbury Rail Station,inbound,yes,Eastbound,live platform #
+mildmay,910GGNRSBRY,Gunnersbury Rail Station,outbound,yes,Westbound,live platform #
+mildmay,910GHACKNYC,Hackney Central Rail Station,inbound,yes,Eastbound,live platform #
+mildmay,910GHACKNYC,Hackney Central Rail Station,outbound,yes,Westbound,live platform #
+mildmay,910GHACKNYW,Hackney Wick Rail Station,inbound,yes,Eastbound,live platform #
+mildmay,910GHACKNYW,Hackney Wick Rail Station,outbound,yes,Westbound,live platform #
+mildmay,910GHMPSTDH,Hampstead Heath Rail Station,inbound,yes,Eastbound,live platform #
+mildmay,910GHMPSTDH,Hampstead Heath Rail Station,outbound,yes,Westbound,live platform #
+mildmay,910GHGHI,Highbury & Islington Rail Station,inbound,yes,Eastbound,live platform #
+mildmay,910GHGHI,Highbury & Islington Rail Station,outbound,yes,Westbound,live platform #
+mildmay,910GHOMRTON,Homerton Rail Station,inbound,yes,Eastbound,live platform #
+mildmay,910GHOMRTON,Homerton Rail Station,outbound,yes,Westbound,live platform #
+mildmay,910GCSEAH,Imperial Wharf Rail Station,inbound,yes,Northbound,live platform #
+mildmay,910GCSEAH,Imperial Wharf Rail Station,outbound,yes,Southbound,opposite of live platform #
+mildmay,910GKENR,Kensal Rise Rail Station,inbound,yes,Eastbound,live platform #
+mildmay,910GKENR,Kensal Rise Rail Station,outbound,yes,Westbound,live platform #
+mildmay,910GKENOLYM,Kensington (Olympia) Rail Station,inbound,yes,Northbound,live platform #
+mildmay,910GKENOLYM,Kensington (Olympia) Rail Station,outbound,yes,Southbound,opposite of live platform #
+mildmay,910GKNTSHTW,Kentish Town West Rail Station,inbound,yes,Eastbound,live platform #
+mildmay,910GKNTSHTW,Kentish Town West Rail Station,outbound,yes,Westbound,live platform #
+mildmay,910GKEWGRDN,Kew Gardens Rail Station,inbound,yes,Eastbound,live platform #
+mildmay,910GKEWGRDN,Kew Gardens Rail Station,outbound,yes,Westbound,live platform #
+mildmay,910GRICHMND,Richmond (London) Rail Station,inbound,yes,Eastbound,only platform word
+mildmay,910GRICHMND,Richmond (London) Rail Station,outbound,no (terminus arrival side),Eastbound,only platform word
+mildmay,910GSHPDSB,Shepherds Bush Rail Station,inbound,yes,Northbound,live platform #
+mildmay,910GSHPDSB,Shepherds Bush Rail Station,outbound,yes,Southbound,opposite of live platform #
+mildmay,910GSACTON,South Acton Rail Station,inbound,yes,Eastbound,live platform #
+mildmay,910GSACTON,South Acton Rail Station,outbound,yes,Westbound,live platform #
+mildmay,910GSTFD,Stratford (London) Rail Station,inbound,no (terminus arrival side),Westbound,only platform word
+mildmay,910GSTFD,Stratford (London) Rail Station,outbound,yes,Westbound,only platform word
+mildmay,910GWBRMPTN,West Brompton Rail Station,inbound,yes,Northbound,live platform #
+mildmay,910GWBRMPTN,West Brompton Rail Station,outbound,yes,Southbound,opposite of live platform #
+mildmay,910GWHMDSTD,West Hampstead Rail Station,inbound,yes,Westbound,live platform #
+mildmay,910GWHMDSTD,West Hampstead Rail Station,outbound,yes,Eastbound,live platform #
+mildmay,910GWLSDJHL,Willesden Junction Rail Station,inbound,yes,Eastbound,live platform #
+mildmay,910GWLSDJHL,Willesden Junction Rail Station,outbound,yes,Westbound,live platform #
+northern,940GZZLUAGL,Angel Underground Station,inbound,yes,Southbound,live sign
+northern,940GZZLUAGL,Angel Underground Station,outbound,yes,Northbound,live sign
+northern,940GZZLUACY,Archway Underground Station,inbound,yes,Southbound,live sign
+northern,940GZZLUACY,Archway Underground Station,outbound,yes,Northbound,live sign
+northern,940GZZLUBLM,Balham Underground Station,inbound,yes,Southbound,live sign
+northern,940GZZLUBLM,Balham Underground Station,outbound,yes,Northbound,live sign
+northern,940GZZLUBNK,Bank Underground Station,inbound,yes,Southbound,live sign
+northern,940GZZLUBNK,Bank Underground Station,outbound,yes,Northbound,live sign
+northern,940GZZBPSUST,Battersea Power Station Underground Station,inbound,no (terminus arrival side),Northbound,only platform word
+northern,940GZZBPSUST,Battersea Power Station Underground Station,outbound,yes,Northbound,only platform word
+northern,940GZZLUBZP,Belsize Park Underground Station,inbound,yes,Southbound,live sign
+northern,940GZZLUBZP,Belsize Park Underground Station,outbound,yes,Northbound,live sign
+northern,940GZZLUBOR,Borough Underground Station,inbound,yes,Southbound,live sign
+northern,940GZZLUBOR,Borough Underground Station,outbound,yes,Northbound,live sign
+northern,940GZZLUBTX,Brent Cross Underground Station,inbound,yes,Southbound,live sign
+northern,940GZZLUBTX,Brent Cross Underground Station,outbound,yes,Northbound,live sign
+northern,940GZZLUBTK,Burnt Oak Underground Station,inbound,yes,Southbound,live sign
+northern,940GZZLUBTK,Burnt Oak Underground Station,outbound,yes,Northbound,live sign
+northern,940GZZLUCTN,Camden Town Underground Station,inbound,yes,Southbound,live sign
+northern,940GZZLUCTN,Camden Town Underground Station,outbound,yes,Northbound,live sign
+northern,940GZZLUCFM,Chalk Farm Underground Station,inbound,yes,Southbound,live sign
+northern,940GZZLUCFM,Chalk Farm Underground Station,outbound,yes,Northbound,live sign
+northern,940GZZLUCHX,Charing Cross Underground Station,inbound,yes,Southbound,live sign
+northern,940GZZLUCHX,Charing Cross Underground Station,outbound,yes,Northbound,live sign
+northern,940GZZLUCPC,Clapham Common Underground Station,inbound,yes,Southbound,live sign
+northern,940GZZLUCPC,Clapham Common Underground Station,outbound,yes,Northbound,live sign
+northern,940GZZLUCPN,Clapham North Underground Station,inbound,yes,Southbound,live sign
+northern,940GZZLUCPN,Clapham North Underground Station,outbound,yes,Northbound,live sign
+northern,940GZZLUCPS,Clapham South Underground Station,inbound,yes,Southbound,live sign
+northern,940GZZLUCPS,Clapham South Underground Station,outbound,yes,Northbound,live sign
+northern,940GZZLUCND,Colindale Underground Station,inbound,yes,Southbound,live sign
+northern,940GZZLUCND,Colindale Underground Station,outbound,yes,Northbound,live sign
+northern,940GZZLUCSD,Colliers Wood Underground Station,inbound,yes,Southbound,live sign
+northern,940GZZLUCSD,Colliers Wood Underground Station,outbound,yes,Northbound,live sign
+northern,940GZZLUEFY,East Finchley Underground Station,inbound,yes,Southbound,live sign
+northern,940GZZLUEFY,East Finchley Underground Station,outbound,yes,Northbound,live sign
+northern,940GZZLUEGW,Edgware Underground Station,inbound,yes,Southbound,station-data destinations
+northern,940GZZLUEGW,Edgware Underground Station,outbound,no (terminus arrival side),Southbound,only platform word
+northern,940GZZLUEAC,Elephant & Castle Underground Station,inbound,yes,Southbound,live sign
+northern,940GZZLUEAC,Elephant & Castle Underground Station,outbound,yes,Northbound,live sign
+northern,940GZZLUEMB,Embankment Underground Station,inbound,yes,Southbound,live sign
+northern,940GZZLUEMB,Embankment Underground Station,outbound,yes,Northbound,live sign
+northern,940GZZLUEUS,Euston Underground Station,inbound,yes,Southbound,live sign
+northern,940GZZLUEUS,Euston Underground Station,outbound,yes,Northbound,live sign
+northern,940GZZLUFYC,Finchley Central Underground Station,inbound,yes,Southbound,live sign
+northern,940GZZLUFYC,Finchley Central Underground Station,outbound,yes,Northbound,live sign
+northern,940GZZLUGGN,Golders Green Underground Station,inbound,yes,Southbound,live sign
+northern,940GZZLUGGN,Golders Green Underground Station,outbound,yes,Northbound,live sign
+northern,940GZZLUGDG,Goodge Street Underground Station,inbound,yes,Southbound,live sign
+northern,940GZZLUGDG,Goodge Street Underground Station,outbound,yes,Northbound,live sign
+northern,940GZZLUHTD,Hampstead Underground Station,inbound,yes,Southbound,live sign
+northern,940GZZLUHTD,Hampstead Underground Station,outbound,yes,Northbound,live sign
+northern,940GZZLUHCL,Hendon Central Underground Station,inbound,yes,Southbound,live sign
+northern,940GZZLUHCL,Hendon Central Underground Station,outbound,yes,Northbound,live sign
+northern,940GZZLUHBT,High Barnet Underground Station,inbound,yes,Southbound,only platform word
+northern,940GZZLUHBT,High Barnet Underground Station,outbound,no (terminus arrival side),Southbound,only platform word
+northern,940GZZLUHGT,Highgate Underground Station,inbound,yes,Southbound,live sign
+northern,940GZZLUHGT,Highgate Underground Station,outbound,yes,Northbound,live sign
+northern,940GZZLUKNG,Kennington Underground Station,inbound,yes,Southbound,live sign
+northern,940GZZLUKNG,Kennington Underground Station,outbound,yes,Northbound,live sign
+northern,940GZZLUKSH,Kentish Town Underground Station,inbound,yes,Southbound,live sign
+northern,940GZZLUKSH,Kentish Town Underground Station,outbound,yes,Northbound,live sign
+northern,940GZZLUKSX,King's Cross St. Pancras Underground Station,inbound,yes,Southbound,live sign
+northern,940GZZLUKSX,King's Cross St. Pancras Underground Station,outbound,yes,Northbound,live sign
+northern,940GZZLULSQ,Leicester Square Underground Station,inbound,yes,Southbound,live sign
+northern,940GZZLULSQ,Leicester Square Underground Station,outbound,yes,Northbound,live sign
+northern,940GZZLULNB,London Bridge Underground Station,inbound,yes,Southbound,live sign
+northern,940GZZLULNB,London Bridge Underground Station,outbound,yes,Northbound,live sign
+northern,940GZZLUMHL,Mill Hill East Underground Station,inbound,yes,Southbound,only platform word
+northern,940GZZLUMHL,Mill Hill East Underground Station,outbound,no (terminus arrival side),Southbound,only platform word
+northern,940GZZLUMGT,Moorgate Underground Station,inbound,yes,Southbound,live sign
+northern,940GZZLUMGT,Moorgate Underground Station,outbound,yes,Northbound,live sign
+northern,940GZZLUMDN,Morden Underground Station,inbound,no (terminus arrival side),Northbound,only platform word
+northern,940GZZLUMDN,Morden Underground Station,outbound,yes,Northbound,only platform word
+northern,940GZZLUMTC,Mornington Crescent Underground Station,inbound,yes,Southbound,live sign
+northern,940GZZLUMTC,Mornington Crescent Underground Station,outbound,yes,Northbound,live sign
+northern,940GZZNEUGST,Nine Elms Underground Station,inbound,yes,Southbound,live sign
+northern,940GZZNEUGST,Nine Elms Underground Station,outbound,yes,Northbound,live sign
+northern,940GZZLUODS,Old Street Underground Station,inbound,yes,Southbound,live sign
+northern,940GZZLUODS,Old Street Underground Station,outbound,yes,Northbound,live sign
+northern,940GZZLUOVL,Oval Underground Station,inbound,yes,Southbound,live sign
+northern,940GZZLUOVL,Oval Underground Station,outbound,yes,Northbound,live sign
+northern,940GZZLUSWN,South Wimbledon Underground Station,inbound,yes,Southbound,live sign
+northern,940GZZLUSWN,South Wimbledon Underground Station,outbound,yes,Northbound,opposite of live sign
+northern,940GZZLUSKW,Stockwell Underground Station,inbound,yes,Southbound,live sign
+northern,940GZZLUSKW,Stockwell Underground Station,outbound,yes,Northbound,live sign
+northern,940GZZLUTBC,Tooting Bec Underground Station,inbound,yes,Southbound,live sign
+northern,940GZZLUTBC,Tooting Bec Underground Station,outbound,yes,Northbound,live sign
+northern,940GZZLUTBY,Tooting Broadway Underground Station,inbound,yes,Southbound,live sign
+northern,940GZZLUTBY,Tooting Broadway Underground Station,outbound,yes,Northbound,live sign
+northern,940GZZLUTCR,Tottenham Court Road Underground Station,inbound,yes,Southbound,live sign
+northern,940GZZLUTCR,Tottenham Court Road Underground Station,outbound,yes,Northbound,live sign
+northern,940GZZLUTAW,Totteridge & Whetstone Underground Station,inbound,yes,Southbound,opposite of live sign
+northern,940GZZLUTAW,Totteridge & Whetstone Underground Station,outbound,yes,Northbound,live sign
+northern,940GZZLUTFP,Tufnell Park Underground Station,inbound,yes,Southbound,live sign
+northern,940GZZLUTFP,Tufnell Park Underground Station,outbound,yes,Northbound,live sign
+northern,940GZZLUWRR,Warren Street Underground Station,inbound,yes,Southbound,live sign
+northern,940GZZLUWRR,Warren Street Underground Station,outbound,yes,Northbound,live sign
+northern,940GZZLUWLO,Waterloo Underground Station,inbound,yes,Southbound,live sign
+northern,940GZZLUWLO,Waterloo Underground Station,outbound,yes,Northbound,live sign
+northern,940GZZLUWFN,West Finchley Underground Station,inbound,yes,Southbound,live sign
+northern,940GZZLUWFN,West Finchley Underground Station,outbound,yes,Northbound,live sign
+northern,940GZZLUWOP,Woodside Park Underground Station,inbound,yes,Southbound,opposite of live sign
+northern,940GZZLUWOP,Woodside Park Underground Station,outbound,yes,Northbound,live sign
+piccadilly,940GZZLUACT,Acton Town Underground Station,inbound,yes,Westbound,live sign
+piccadilly,940GZZLUACT,Acton Town Underground Station,outbound,yes,Eastbound,live sign
+piccadilly,940GZZLUALP,Alperton Underground Station,inbound,yes,Westbound,live sign
+piccadilly,940GZZLUALP,Alperton Underground Station,outbound,yes,Eastbound,opposite of live sign
+piccadilly,940GZZLUASG,Arnos Grove Underground Station,inbound,yes,Westbound,live sign
+piccadilly,940GZZLUASG,Arnos Grove Underground Station,outbound,yes,Eastbound,live sign
+piccadilly,940GZZLUASL,Arsenal Underground Station,inbound,yes,Westbound,live sign
+piccadilly,940GZZLUASL,Arsenal Underground Station,outbound,yes,Eastbound,live sign
+piccadilly,940GZZLUBSC,Barons Court Underground Station,inbound,yes,Westbound,live sign
+piccadilly,940GZZLUBSC,Barons Court Underground Station,outbound,yes,Eastbound,live sign
+piccadilly,940GZZLUBOS,Boston Manor Underground Station,inbound,yes,Westbound,live sign
+piccadilly,940GZZLUBOS,Boston Manor Underground Station,outbound,yes,Eastbound,live sign
+piccadilly,940GZZLUBDS,Bounds Green Underground Station,inbound,yes,Westbound,live sign
+piccadilly,940GZZLUBDS,Bounds Green Underground Station,outbound,yes,Eastbound,live sign
+piccadilly,940GZZLUCAR,Caledonian Road Underground Station,inbound,yes,Westbound,live sign
+piccadilly,940GZZLUCAR,Caledonian Road Underground Station,outbound,yes,Eastbound,live sign
+piccadilly,940GZZLUCKS,Cockfosters Underground Station,inbound,yes,Westbound,only platform word
+piccadilly,940GZZLUCKS,Cockfosters Underground Station,outbound,no (terminus arrival side),Westbound,only platform word
+piccadilly,940GZZLUCGN,Covent Garden Underground Station,inbound,yes,Westbound,live sign
+piccadilly,940GZZLUCGN,Covent Garden Underground Station,outbound,yes,Eastbound,live sign
+piccadilly,940GZZLUECM,Ealing Common Underground Station,inbound,yes,Westbound,live sign
+piccadilly,940GZZLUECM,Ealing Common Underground Station,outbound,yes,Eastbound,live sign
+piccadilly,940GZZLUECT,Earl's Court Underground Station,inbound,yes,Westbound,live sign
+piccadilly,940GZZLUECT,Earl's Court Underground Station,outbound,yes,Eastbound,live sign
+piccadilly,940GZZLUEAE,Eastcote Underground Station,inbound,yes,Westbound,live sign
+piccadilly,940GZZLUEAE,Eastcote Underground Station,outbound,yes,Eastbound,opposite of live sign
+piccadilly,940GZZLUFPK,Finsbury Park Underground Station,inbound,yes,Westbound,live sign
+piccadilly,940GZZLUFPK,Finsbury Park Underground Station,outbound,yes,Eastbound,live sign
+piccadilly,940GZZLUGTR,Gloucester Road Underground Station,inbound,yes,Westbound,live sign
+piccadilly,940GZZLUGTR,Gloucester Road Underground Station,outbound,yes,Eastbound,live sign
+piccadilly,940GZZLUGPK,Green Park Underground Station,inbound,yes,Westbound,live sign
+piccadilly,940GZZLUGPK,Green Park Underground Station,outbound,yes,Eastbound,live sign
+piccadilly,940GZZLUHSD,Hammersmith (Dist&Picc Line) Underground Station,inbound,yes,Westbound,live sign
+piccadilly,940GZZLUHSD,Hammersmith (Dist&Picc Line) Underground Station,outbound,yes,Eastbound,live sign
+piccadilly,940GZZLUHNX,Hatton Cross Underground Station,inbound,yes,Westbound,live sign
+piccadilly,940GZZLUHNX,Hatton Cross Underground Station,outbound,yes,Eastbound,live sign
+piccadilly,940GZZLUHR4,Heathrow Terminal 4 Underground Station,inbound,no (terminus arrival side),Eastbound,only platform word
+piccadilly,940GZZLUHR4,Heathrow Terminal 4 Underground Station,outbound,yes,Eastbound,only platform word
+piccadilly,940GZZLUHR5,Heathrow Terminal 5 Underground Station,inbound,no (terminus arrival side),Eastbound,only platform word
+piccadilly,940GZZLUHR5,Heathrow Terminal 5 Underground Station,outbound,yes,Eastbound,only platform word
+piccadilly,940GZZLUHRC,Heathrow Terminals 2 & 3 Underground Station,inbound,yes,Westbound,live sign
+piccadilly,940GZZLUHRC,Heathrow Terminals 2 & 3 Underground Station,outbound,yes,Eastbound,live sign
+piccadilly,940GZZLUHGD,Hillingdon Underground Station,inbound,yes,Westbound,live sign
+piccadilly,940GZZLUHGD,Hillingdon Underground Station,outbound,yes,Eastbound,opposite of live sign
+piccadilly,940GZZLUHBN,Holborn Underground Station,inbound,yes,Westbound,live sign
+piccadilly,940GZZLUHBN,Holborn Underground Station,outbound,yes,Eastbound,live sign
+piccadilly,940GZZLUHWY,Holloway Road Underground Station,inbound,yes,Westbound,live sign
+piccadilly,940GZZLUHWY,Holloway Road Underground Station,outbound,yes,Eastbound,live sign
+piccadilly,940GZZLUHWC,Hounslow Central Underground Station,inbound,yes,Westbound,live sign
+piccadilly,940GZZLUHWC,Hounslow Central Underground Station,outbound,yes,Eastbound,live sign
+piccadilly,940GZZLUHWE,Hounslow East Underground Station,inbound,yes,Westbound,live sign
+piccadilly,940GZZLUHWE,Hounslow East Underground Station,outbound,yes,Eastbound,live sign
+piccadilly,940GZZLUHWT,Hounslow West Underground Station,inbound,yes,Westbound,live sign
+piccadilly,940GZZLUHWT,Hounslow West Underground Station,outbound,yes,Eastbound,live sign
+piccadilly,940GZZLUHPC,Hyde Park Corner Underground Station,inbound,yes,Westbound,live sign
+piccadilly,940GZZLUHPC,Hyde Park Corner Underground Station,outbound,yes,Eastbound,live sign
+piccadilly,940GZZLUICK,Ickenham Underground Station,inbound,yes,Westbound,live sign
+piccadilly,940GZZLUICK,Ickenham Underground Station,outbound,yes,Eastbound,opposite of live sign
+piccadilly,940GZZLUKSX,King's Cross St. Pancras Underground Station,inbound,yes,Westbound,live sign
+piccadilly,940GZZLUKSX,King's Cross St. Pancras Underground Station,outbound,yes,Eastbound,live sign
+piccadilly,940GZZLUKNB,Knightsbridge Underground Station,inbound,yes,Westbound,live sign
+piccadilly,940GZZLUKNB,Knightsbridge Underground Station,outbound,yes,Eastbound,live sign
+piccadilly,940GZZLULSQ,Leicester Square Underground Station,inbound,yes,Westbound,live sign
+piccadilly,940GZZLULSQ,Leicester Square Underground Station,outbound,yes,Eastbound,live sign
+piccadilly,940GZZLUMRH,Manor House Underground Station,inbound,yes,Westbound,live sign
+piccadilly,940GZZLUMRH,Manor House Underground Station,outbound,yes,Eastbound,live sign
+piccadilly,940GZZLUNEN,North Ealing Underground Station,inbound,yes,Westbound,live sign
+piccadilly,940GZZLUNEN,North Ealing Underground Station,outbound,yes,Eastbound,live sign
+piccadilly,940GZZLUNFD,Northfields Underground Station,inbound,yes,Westbound,live sign
+piccadilly,940GZZLUNFD,Northfields Underground Station,outbound,yes,Eastbound,live sign
+piccadilly,940GZZLUOAK,Oakwood Underground Station,inbound,yes,Westbound,live sign
+piccadilly,940GZZLUOAK,Oakwood Underground Station,outbound,yes,Eastbound,live sign
+piccadilly,940GZZLUOSY,Osterley Underground Station,inbound,yes,Westbound,live sign
+piccadilly,940GZZLUOSY,Osterley Underground Station,outbound,yes,Eastbound,live sign
+piccadilly,940GZZLUPKR,Park Royal Underground Station,inbound,yes,Westbound,live sign
+piccadilly,940GZZLUPKR,Park Royal Underground Station,outbound,yes,Eastbound,live sign
+piccadilly,940GZZLUPCC,Piccadilly Circus Underground Station,inbound,yes,Westbound,live sign
+piccadilly,940GZZLUPCC,Piccadilly Circus Underground Station,outbound,yes,Eastbound,live sign
+piccadilly,940GZZLURYL,Rayners Lane Underground Station,inbound,yes,Westbound,live sign
+piccadilly,940GZZLURYL,Rayners Lane Underground Station,outbound,yes,Eastbound,opposite of live sign
+piccadilly,940GZZLURSM,Ruislip Manor Underground Station,inbound,yes,Westbound,live sign
+piccadilly,940GZZLURSM,Ruislip Manor Underground Station,outbound,yes,Eastbound,opposite of live sign
+piccadilly,940GZZLURSP,Ruislip Underground Station,inbound,yes,Westbound,live sign
+piccadilly,940GZZLURSP,Ruislip Underground Station,outbound,yes,Eastbound,opposite of live sign
+piccadilly,940GZZLURSQ,Russell Square Underground Station,inbound,yes,Westbound,live sign
+piccadilly,940GZZLURSQ,Russell Square Underground Station,outbound,yes,Eastbound,live sign
+piccadilly,940GZZLUSEA,South Ealing Underground Station,inbound,yes,Westbound,live sign
+piccadilly,940GZZLUSEA,South Ealing Underground Station,outbound,yes,Eastbound,live sign
+piccadilly,940GZZLUSHH,South Harrow Underground Station,inbound,yes,Westbound,live sign
+piccadilly,940GZZLUSHH,South Harrow Underground Station,outbound,yes,Eastbound,opposite of live sign
+piccadilly,940GZZLUSKS,South Kensington Underground Station,inbound,yes,Westbound,live sign
+piccadilly,940GZZLUSKS,South Kensington Underground Station,outbound,yes,Eastbound,live sign
+piccadilly,940GZZLUSGT,Southgate Underground Station,inbound,yes,Westbound,live sign
+piccadilly,940GZZLUSGT,Southgate Underground Station,outbound,yes,Eastbound,live sign
+piccadilly,940GZZLUSUH,Sudbury Hill Underground Station,inbound,yes,Westbound,live sign
+piccadilly,940GZZLUSUH,Sudbury Hill Underground Station,outbound,yes,Eastbound,opposite of live sign
+piccadilly,940GZZLUSUT,Sudbury Town Underground Station,inbound,yes,Westbound,live sign
+piccadilly,940GZZLUSUT,Sudbury Town Underground Station,outbound,yes,Eastbound,opposite of live sign
+piccadilly,940GZZLUTNG,Turnham Green Underground Station,inbound,yes,Westbound,live sign
+piccadilly,940GZZLUTNG,Turnham Green Underground Station,outbound,yes,Eastbound,live sign
+piccadilly,940GZZLUTPN,Turnpike Lane Underground Station,inbound,yes,Westbound,live sign
+piccadilly,940GZZLUTPN,Turnpike Lane Underground Station,outbound,yes,Eastbound,live sign
+piccadilly,940GZZLUUXB,Uxbridge Underground Station,inbound,no (terminus arrival side),Eastbound,only platform word
+piccadilly,940GZZLUUXB,Uxbridge Underground Station,outbound,yes,Eastbound,only platform word
+piccadilly,940GZZLUWOG,Wood Green Underground Station,inbound,yes,Westbound,live sign
+piccadilly,940GZZLUWOG,Wood Green Underground Station,outbound,yes,Eastbound,live sign
+suffragette,910GBARKING,Barking Rail Station,inbound,yes,Westbound,live platform #
+suffragette,910GBARKING,Barking Rail Station,outbound,yes,Eastbound,live platform #
+suffragette,910GBARKRIV,Barking Riverside,inbound,yes,Westbound,only platform word
+suffragette,910GBARKRIV,Barking Riverside,outbound,no (terminus arrival side),Westbound,only platform word
+suffragette,910GBLCHSRD,Blackhorse Road Rail Station,inbound,yes,Westbound,live platform #
+suffragette,910GBLCHSRD,Blackhorse Road Rail Station,outbound,yes,Eastbound,live platform #
+suffragette,910GCROUCHH,Crouch Hill Rail Station,inbound,yes,Westbound,live platform #
+suffragette,910GCROUCHH,Crouch Hill Rail Station,outbound,yes,Eastbound,live platform #
+suffragette,910GGOSPLOK,Gospel Oak Rail Station,inbound,no (terminus arrival side),Eastbound,only platform word
+suffragette,910GGOSPLOK,Gospel Oak Rail Station,outbound,yes,Eastbound,station-data destinations
+suffragette,910GHRGYGL,Harringay Green Lanes Rail Station,inbound,yes,Westbound,live platform #
+suffragette,910GHRGYGL,Harringay Green Lanes Rail Station,outbound,yes,Eastbound,live platform #
+suffragette,910GLEYTNMR,Leyton Midland Road Rail Station,inbound,yes,Westbound,live platform #
+suffragette,910GLEYTNMR,Leyton Midland Road Rail Station,outbound,yes,Eastbound,live platform #
+suffragette,910GLYTNSHR,Leytonstone High Road Rail Station,inbound,yes,Westbound,live platform #
+suffragette,910GLYTNSHR,Leytonstone High Road Rail Station,outbound,yes,Eastbound,live platform #
+suffragette,910GSTOTNHM,South Tottenham Rail Station,inbound,yes,Westbound,live platform #
+suffragette,910GSTOTNHM,South Tottenham Rail Station,outbound,yes,Eastbound,live platform #
+suffragette,910GUPRHLWY,Upper Holloway Rail Station,inbound,yes,Westbound,live platform #
+suffragette,910GUPRHLWY,Upper Holloway Rail Station,outbound,yes,Eastbound,live platform #
+suffragette,910GWLTHQRD,Walthamstow Queens Road Rail Station,inbound,yes,Westbound,live platform #
+suffragette,910GWLTHQRD,Walthamstow Queens Road Rail Station,outbound,yes,Eastbound,live platform #
+suffragette,910GWNSTDPK,Wanstead Park Rail Station,inbound,yes,Westbound,live platform #
+suffragette,910GWNSTDPK,Wanstead Park Rail Station,outbound,yes,Eastbound,live platform #
+suffragette,910GWDGRNPK,Woodgrange Park Rail Station,inbound,yes,Westbound,live platform #
+suffragette,910GWDGRNPK,Woodgrange Park Rail Station,outbound,yes,Eastbound,live platform #
+tram,940GZZCRADV,Addington Village Tram Stop,inbound,yes,Eastbound,live sign
+tram,940GZZCRADV,Addington Village Tram Stop,outbound,yes,Westbound,opposite of live sign
+tram,940GZZCRADD,Addiscombe Tram Stop,inbound,yes,Eastbound,live sign
+tram,940GZZCRADD,Addiscombe Tram Stop,outbound,yes,Westbound,opposite of live sign
+tram,940GZZCRAMP,Ampere Way Tram Stop,inbound,yes,Eastbound,opposite of live sign
+tram,940GZZCRAMP,Ampere Way Tram Stop,outbound,yes,Westbound,live sign
+tram,940GZZCRARA,Arena Tram Stop,inbound,yes,Eastbound,live sign
+tram,940GZZCRARA,Arena Tram Stop,outbound,yes,Westbound,opposite of live sign
+tram,940GZZCRAVE,Avenue Road Tram Stop,inbound,yes,Eastbound,live sign
+tram,940GZZCRAVE,Avenue Road Tram Stop,outbound,yes,Westbound,opposite of live sign
+tram,940GZZCRBEK,Beckenham Junction Tram Stop,inbound,no (terminus arrival side),Westbound,only platform word
+tram,940GZZCRBEK,Beckenham Junction Tram Stop,outbound,yes,Westbound,only platform word
+tram,940GZZCRBRD,Beckenham Road Tram Stop,inbound,yes,Eastbound,live sign
+tram,940GZZCRBRD,Beckenham Road Tram Stop,outbound,yes,Westbound,opposite of live sign
+tram,940GZZCRBED,Beddington Lane Tram Stop,inbound,yes,Eastbound,opposite of live sign
+tram,940GZZCRBED,Beddington Lane Tram Stop,outbound,yes,Westbound,live sign
+tram,940GZZCRBGV,Belgrave Walk Tram Stop,inbound,yes,Eastbound,opposite of live sign
+tram,940GZZCRBGV,Belgrave Walk Tram Stop,outbound,yes,Westbound,live sign
+tram,940GZZCRBIR,Birkbeck Tram Stop,inbound,yes,Eastbound,live sign
+tram,940GZZCRBIR,Birkbeck Tram Stop,outbound,yes,Westbound,opposite of live sign
+tram,940GZZCRBLA,Blackhorse Lane Tram Stop,inbound,yes,Eastbound,live sign
+tram,940GZZCRBLA,Blackhorse Lane Tram Stop,outbound,yes,Westbound,opposite of live sign
+tram,940GZZCRCTR,Centrale Tram Stop,inbound,yes,Eastbound,live sign
+tram,940GZZCRCHR,Church Street Tram Stop,inbound,yes,Westbound,only platform word
+tram,940GZZCRCHR,Church Street Tram Stop,outbound,yes,Westbound,only platform word
+tram,940GZZCRCOO,Coombe Lane Tram Stop,inbound,yes,Eastbound,live sign
+tram,940GZZCRCOO,Coombe Lane Tram Stop,outbound,yes,Westbound,opposite of live sign
+tram,940GZZCRDDR,Dundonald Road Tram Stop,inbound,yes,Eastbound,opposite of live sign
+tram,940GZZCRDDR,Dundonald Road Tram Stop,outbound,yes,Westbound,live sign
+tram,940GZZCRECR,East Croydon Tram Stop,inbound,yes,Eastbound,live sign
+tram,940GZZCRECR,East Croydon Tram Stop,outbound,yes,Westbound,live sign
+tram,940GZZCRELM,Elmers End Tram Stop,inbound,no (terminus arrival side),Westbound,only platform word
+tram,940GZZCRELM,Elmers End Tram Stop,outbound,yes,Westbound,only platform word
+tram,940GZZCRFLD,Fieldway Tram Stop,inbound,yes,Eastbound,live sign
+tram,940GZZCRFLD,Fieldway Tram Stop,outbound,yes,Westbound,opposite of live sign
+tram,940GZZCRCEN,George Street Tram Stop,outbound,yes,Westbound,live sign
+tram,940GZZCRGRA,Gravel Hill Tram Stop,inbound,yes,Eastbound,live sign
+tram,940GZZCRGRA,Gravel Hill Tram Stop,outbound,yes,Westbound,opposite of live sign
+tram,940GZZCRHAR,Harrington Road Tram Stop,inbound,yes,Eastbound,live sign
+tram,940GZZCRHAR,Harrington Road Tram Stop,outbound,yes,Westbound,opposite of live sign
+tram,940GZZCRKGH,King Henry's Drive Tram Stop,inbound,yes,Eastbound,live sign
+tram,940GZZCRKGH,King Henry's Drive Tram Stop,outbound,yes,Westbound,opposite of live sign
+tram,940GZZCRLEB,Lebanon Road Tram Stop,inbound,yes,Eastbound,live sign
+tram,940GZZCRLEB,Lebanon Road Tram Stop,outbound,yes,Westbound,live sign
+tram,940GZZCRLOY,Lloyd Park Tram Stop,inbound,yes,Eastbound,live sign
+tram,940GZZCRLOY,Lloyd Park Tram Stop,outbound,yes,Westbound,live sign
+tram,940GZZCRMTP,Merton Park Tram Stop,inbound,yes,Eastbound,opposite of live sign
+tram,940GZZCRMTP,Merton Park Tram Stop,outbound,yes,Westbound,live sign
+tram,940GZZCRMJT,Mitcham Junction Tram Stop,inbound,yes,Eastbound,opposite of live sign
+tram,940GZZCRMJT,Mitcham Junction Tram Stop,outbound,yes,Westbound,live sign
+tram,940GZZCRMCH,Mitcham Tram Stop,inbound,yes,Eastbound,opposite of live sign
+tram,940GZZCRMCH,Mitcham Tram Stop,outbound,yes,Westbound,live sign
+tram,940GZZCRMDN,Morden Road Tram Stop,inbound,yes,Eastbound,opposite of live sign
+tram,940GZZCRMDN,Morden Road Tram Stop,outbound,yes,Westbound,live sign
+tram,940GZZCRNWA,New Addington Tram Stop,inbound,no (terminus arrival side),Westbound,only platform word
+tram,940GZZCRNWA,New Addington Tram Stop,outbound,yes,Westbound,only platform word
+tram,940GZZCRPHI,Phipps Bridge Tram Stop,inbound,yes,Eastbound,opposite of live sign
+tram,940GZZCRPHI,Phipps Bridge Tram Stop,outbound,yes,Westbound,live sign
+tram,940GZZCRRVC,Reeves Corner Tram Stop,inbound,yes,Eastbound,live sign
+tram,940GZZCRSAN,Sandilands Tram Stop,inbound,yes,Eastbound,live sign
+tram,940GZZCRSAN,Sandilands Tram Stop,outbound,yes,Westbound,live sign
+tram,940GZZCRTPA,Therapia Lane Tram Stop,inbound,yes,Eastbound,opposite of live sign
+tram,940GZZCRTPA,Therapia Lane Tram Stop,outbound,yes,Westbound,live sign
+tram,940GZZCRWAD,Waddon Marsh Tram Stop,inbound,yes,Eastbound,opposite of live sign
+tram,940GZZCRWAD,Waddon Marsh Tram Stop,outbound,yes,Westbound,live sign
+tram,940GZZCRWAN,Wandle Park Tram Stop,inbound,yes,Eastbound,opposite of live sign
+tram,940GZZCRWAN,Wandle Park Tram Stop,outbound,yes,Westbound,live sign
+tram,940GZZCRWEL,Wellesley Road Tram Stop,inbound,yes,Eastbound,live sign
+tram,940GZZCRWCR,West Croydon Tram Stop,inbound,yes,Eastbound,live sign
+tram,940GZZCRWMB,Wimbledon Tram Stop,inbound,yes,Eastbound,only platform word
+tram,940GZZCRWMB,Wimbledon Tram Stop,outbound,no (terminus arrival side),Eastbound,only platform word
+tram,940GZZCRWOD,Woodside Tram Stop,inbound,yes,Eastbound,live sign
+tram,940GZZCRWOD,Woodside Tram Stop,outbound,yes,Westbound,opposite of live sign
+victoria,940GZZLUBLR,Blackhorse Road Underground Station,inbound,yes,Southbound,opposite of live sign
+victoria,940GZZLUBLR,Blackhorse Road Underground Station,outbound,yes,Northbound,live sign
+victoria,940GZZLUBXN,Brixton Underground Station,inbound,no (terminus arrival side),Northbound,only platform word
+victoria,940GZZLUBXN,Brixton Underground Station,outbound,yes,Northbound,station-data destinations
+victoria,940GZZLUEUS,Euston Underground Station,inbound,yes,Southbound,live sign
+victoria,940GZZLUEUS,Euston Underground Station,outbound,yes,Northbound,live sign
+victoria,940GZZLUFPK,Finsbury Park Underground Station,inbound,yes,Southbound,live sign
+victoria,940GZZLUFPK,Finsbury Park Underground Station,outbound,yes,Northbound,live sign
+victoria,940GZZLUGPK,Green Park Underground Station,inbound,yes,Southbound,live sign
+victoria,940GZZLUGPK,Green Park Underground Station,outbound,yes,Northbound,live sign
+victoria,940GZZLUHAI,Highbury & Islington Underground Station,inbound,yes,Southbound,live sign
+victoria,940GZZLUHAI,Highbury & Islington Underground Station,outbound,yes,Northbound,live sign
+victoria,940GZZLUKSX,King's Cross St. Pancras Underground Station,inbound,yes,Southbound,live sign
+victoria,940GZZLUKSX,King's Cross St. Pancras Underground Station,outbound,yes,Northbound,live sign
+victoria,940GZZLUOXC,Oxford Circus Underground Station,inbound,yes,Southbound,live sign
+victoria,940GZZLUOXC,Oxford Circus Underground Station,outbound,yes,Northbound,live sign
+victoria,940GZZLUPCO,Pimlico Underground Station,inbound,yes,Southbound,live sign
+victoria,940GZZLUPCO,Pimlico Underground Station,outbound,yes,Northbound,live sign
+victoria,940GZZLUSVS,Seven Sisters Underground Station,inbound,yes,Southbound,live sign
+victoria,940GZZLUSVS,Seven Sisters Underground Station,outbound,yes,Northbound,live sign
+victoria,940GZZLUSKW,Stockwell Underground Station,inbound,yes,Southbound,live sign
+victoria,940GZZLUSKW,Stockwell Underground Station,outbound,yes,Northbound,opposite of live sign
+victoria,940GZZLUTMH,Tottenham Hale Underground Station,inbound,yes,Southbound,live sign
+victoria,940GZZLUTMH,Tottenham Hale Underground Station,outbound,yes,Northbound,live sign
+victoria,940GZZLUVXL,Vauxhall Underground Station,inbound,yes,Southbound,live sign
+victoria,940GZZLUVXL,Vauxhall Underground Station,outbound,yes,Northbound,opposite of live sign
+victoria,940GZZLUVIC,Victoria Underground Station,inbound,yes,Southbound,live sign
+victoria,940GZZLUVIC,Victoria Underground Station,outbound,yes,Northbound,live sign
+victoria,940GZZLUWWL,Walthamstow Central Underground Station,inbound,yes,Southbound,only platform word
+victoria,940GZZLUWWL,Walthamstow Central Underground Station,outbound,no (terminus arrival side),Southbound,only platform word
+victoria,940GZZLUWRR,Warren Street Underground Station,inbound,yes,Southbound,live sign
+victoria,940GZZLUWRR,Warren Street Underground Station,outbound,yes,Northbound,live sign
+waterloo-city,940GZZLUBNK,Bank Underground Station,inbound,yes,Westbound,only platform word
+waterloo-city,940GZZLUBNK,Bank Underground Station,outbound,no (terminus arrival side),Westbound,only platform word
+waterloo-city,940GZZLUWLO,Waterloo Underground Station,inbound,no (terminus arrival side),Westbound,override: terminus arrival side
+waterloo-city,940GZZLUWLO,Waterloo Underground Station,outbound,yes,Eastbound,"override: terminus, all trains leave towards Bank"
+weaver,910GBTHNLGR,Bethnal Green Rail Station,inbound,yes,Westbound,live platform #
+weaver,910GBTHNLGR,Bethnal Green Rail Station,outbound,yes,Eastbound,live platform #
+weaver,910GBRUCGRV,Bruce Grove Rail Station,inbound,yes,Southbound,live platform #
+weaver,910GBRUCGRV,Bruce Grove Rail Station,outbound,yes,Northbound,live platform #
+weaver,910GBHILLPK,Bush Hill Park Rail Station,inbound,yes,Southbound,live platform #
+weaver,910GBHILLPK,Bush Hill Park Rail Station,outbound,yes,Northbound,live platform #
+weaver,910GCAMHTH,Cambridge Heath (London) Rail Station,inbound,yes,Southbound,live platform #
+weaver,910GCAMHTH,Cambridge Heath (London) Rail Station,outbound,yes,Northbound,live platform #
+weaver,910GCHESHNT,Cheshunt Rail Station,inbound,yes,Southbound,station-data destinations
+weaver,910GCHESHNT,Cheshunt Rail Station,outbound,no (terminus arrival side),Southbound,only platform word
+weaver,910GCHINGFD,Chingford Rail Station,inbound,yes,Southbound,only platform word
+weaver,910GCHINGFD,Chingford Rail Station,outbound,no (terminus arrival side),Southbound,only platform word
+weaver,910GCLAPTON,Clapton Rail Station,inbound,yes,Southbound,live platform #
+weaver,910GCLAPTON,Clapton Rail Station,outbound,yes,Northbound,live platform #
+weaver,910GEDMNGRN,Edmonton Green Rail Station,inbound,yes,Southbound,live platform #
+weaver,910GEDMNGRN,Edmonton Green Rail Station,outbound,yes,Northbound,live platform #
+weaver,910GENFLDTN,Enfield Town Rail Station,inbound,yes,Southbound,only platform word
+weaver,910GENFLDTN,Enfield Town Rail Station,outbound,no (terminus arrival side),Southbound,only platform word
+weaver,910GHAKNYNM,Hackney Downs Rail Station,inbound,yes,Southbound,live platform #
+weaver,910GHAKNYNM,Hackney Downs Rail Station,outbound,yes,Northbound,live platform #
+weaver,910GHGHMSPK,Highams Park Rail Station,inbound,yes,Southbound,live platform #
+weaver,910GHGHMSPK,Highams Park Rail Station,outbound,yes,Northbound,live platform #
+weaver,910GLONFLDS,London Fields Rail Station,inbound,yes,Southbound,live platform #
+weaver,910GLONFLDS,London Fields Rail Station,outbound,yes,Northbound,live platform #
+weaver,910GLIVST,London Liverpool Street Rail Station,inbound,no (terminus arrival side),Eastbound,only platform word
+weaver,910GLIVST,London Liverpool Street Rail Station,outbound,yes,Eastbound,only platform word
+weaver,910GRCTRYRD,Rectory Road Rail Station,inbound,yes,Southbound,live platform #
+weaver,910GRCTRYRD,Rectory Road Rail Station,outbound,yes,Northbound,live platform #
+weaver,910GSEVNSIS,Seven Sisters Rail Station,inbound,yes,Southbound,live platform #
+weaver,910GSEVNSIS,Seven Sisters Rail Station,outbound,yes,Northbound,live platform #
+weaver,910GSIVRST,Silver Street Rail Station,inbound,yes,Southbound,live platform #
+weaver,910GSIVRST,Silver Street Rail Station,outbound,yes,Northbound,live platform #
+weaver,910GSBURY,Southbury Rail Station,inbound,yes,Southbound,live platform #
+weaver,910GSBURY,Southbury Rail Station,outbound,yes,Northbound,live platform #
+weaver,910GSTJMSST,St James Street (London) Rail Station,inbound,yes,Southbound,live platform #
+weaver,910GSTJMSST,St James Street (London) Rail Station,outbound,yes,Northbound,live platform #
+weaver,910GSTMFDHL,Stamford Hill Rail Station,inbound,yes,Southbound,live platform #
+weaver,910GSTMFDHL,Stamford Hill Rail Station,outbound,yes,Northbound,live platform #
+weaver,910GSTKNWNG,Stoke Newington Rail Station,inbound,yes,Southbound,live platform #
+weaver,910GSTKNWNG,Stoke Newington Rail Station,outbound,yes,Northbound,live platform #
+weaver,910GTHBLDSG,Theobalds Grove Rail Station,inbound,yes,Southbound,live platform #
+weaver,910GTHBLDSG,Theobalds Grove Rail Station,outbound,yes,Northbound,live platform #
+weaver,910GTURKYST,Turkey Street Rail Station,inbound,yes,Southbound,live platform #
+weaver,910GTURKYST,Turkey Street Rail Station,outbound,yes,Northbound,live platform #
+weaver,910GWLTWCEN,Walthamstow Central Rail Station,inbound,yes,Southbound,live platform #
+weaver,910GWLTWCEN,Walthamstow Central Rail Station,outbound,yes,Northbound,live platform #
+weaver,910GWHHRTLA,White Hart Lane Rail Station,inbound,yes,Southbound,live platform #
+weaver,910GWHHRTLA,White Hart Lane Rail Station,outbound,yes,Northbound,live platform #
+weaver,910GWDST,Wood Street Rail Station,inbound,yes,Southbound,live platform #
+weaver,910GWDST,Wood Street Rail Station,outbound,yes,Northbound,live platform #
+windrush,910GANERLEY,Anerley Rail Station,inbound,yes,Northbound,live platform #
+windrush,910GANERLEY,Anerley Rail Station,outbound,yes,Southbound,live platform #
+windrush,910GBROCKLY,Brockley Rail Station,inbound,yes,Northbound,live platform #
+windrush,910GBROCKLY,Brockley Rail Station,outbound,yes,Southbound,live platform #
+windrush,910GCNDAW,Canada Water Rail Station,inbound,yes,Northbound,live platform #
+windrush,910GCNDAW,Canada Water Rail Station,outbound,yes,Southbound,live platform #
+windrush,910GCNNB,Canonbury Rail Station,inbound,yes,Northbound,live platform #
+windrush,910GCNNB,Canonbury Rail Station,outbound,yes,Southbound,live platform #
+windrush,910GCLPHHS,Clapham High Street Rail Station,inbound,yes,Eastbound,live platform #
+windrush,910GCLPHHS,Clapham High Street Rail Station,outbound,yes,Westbound,live platform #
+windrush,910GCLPHMJ1,Clapham Junction Rail Station,inbound,yes,Eastbound,only platform word
+windrush,910GCLPHMJ1,Clapham Junction Rail Station,outbound,no (terminus arrival side),Eastbound,only platform word
+windrush,910GCRYSTLP,Crystal Palace Rail Station,inbound,yes,Northbound,only platform word
+windrush,910GCRYSTLP,Crystal Palace Rail Station,outbound,no (terminus arrival side),Northbound,only platform word
+windrush,910GDALS,Dalston Junction Rail Station,inbound,yes,Northbound,live platform #
+windrush,910GDALS,Dalston Junction Rail Station,outbound,yes,Southbound,live platform #
+windrush,910GDENMRKH,Denmark Hill Rail Station,inbound,yes,Eastbound,live platform #
+windrush,910GDENMRKH,Denmark Hill Rail Station,outbound,yes,Westbound,live platform #
+windrush,910GFORESTH,Forest Hill Rail Station,inbound,yes,Northbound,live platform #
+windrush,910GFORESTH,Forest Hill Rail Station,outbound,yes,Southbound,live platform #
+windrush,910GHAGGERS,Haggerston Rail Station,inbound,yes,Northbound,live platform #
+windrush,910GHAGGERS,Haggerston Rail Station,outbound,yes,Southbound,live platform #
+windrush,910GHGHI,Highbury & Islington Rail Station,inbound,no (terminus arrival side),Southbound,only platform word
+windrush,910GHGHI,Highbury & Islington Rail Station,outbound,yes,Southbound,only platform word
+windrush,910GHONROPK,Honor Oak Park Rail Station,inbound,yes,Northbound,live platform #
+windrush,910GHONROPK,Honor Oak Park Rail Station,outbound,yes,Southbound,live platform #
+windrush,910GHOXTON,Hoxton Rail Station,inbound,yes,Northbound,live platform #
+windrush,910GHOXTON,Hoxton Rail Station,outbound,yes,Southbound,live platform #
+windrush,910GNWCRELL,New Cross ELL Rail Station,inbound,yes,Northbound,only platform word
+windrush,910GNWCRELL,New Cross ELL Rail Station,outbound,no (terminus arrival side),Northbound,only platform word
+windrush,910GNEWXGTE,New Cross Gate Rail Station,inbound,yes,Northbound,live platform #
+windrush,910GNEWXGTE,New Cross Gate Rail Station,outbound,yes,Southbound,live platform #
+windrush,910GNORWDJ,Norwood Junction Rail Station,inbound,yes,Northbound,live platform #
+windrush,910GNORWDJ,Norwood Junction Rail Station,outbound,yes,Southbound,live platform #
+windrush,910GPCKHMRY,Peckham Rye Rail Station,inbound,yes,Eastbound,live platform #
+windrush,910GPCKHMRY,Peckham Rye Rail Station,outbound,yes,Westbound,live platform #
+windrush,910GPENEW,Penge West Rail Station,inbound,yes,Northbound,live platform #
+windrush,910GPENEW,Penge West Rail Station,outbound,yes,Southbound,live platform #
+windrush,910GPCKHMQD,Queens Road Peckham Rail Station,inbound,yes,Northbound,live platform #
+windrush,910GPCKHMQD,Queens Road Peckham Rail Station,outbound,yes,Southbound,live platform #
+windrush,910GRTHERHI,Rotherhithe Rail Station,inbound,yes,Northbound,live platform #
+windrush,910GRTHERHI,Rotherhithe Rail Station,outbound,yes,Southbound,live platform #
+windrush,910GSHADWEL,Shadwell Rail Station,inbound,yes,Northbound,live platform #
+windrush,910GSHADWEL,Shadwell Rail Station,outbound,yes,Southbound,live platform #
+windrush,910GSHRDHST,Shoreditch High Street Rail Station,inbound,yes,Northbound,live platform #
+windrush,910GSHRDHST,Shoreditch High Street Rail Station,outbound,yes,Southbound,live platform #
+windrush,910GSURREYQ,Surrey Quays Rail Station,inbound,yes,Northbound,live platform #
+windrush,910GSURREYQ,Surrey Quays Rail Station,outbound,yes,Southbound,opposite of live platform #
+windrush,910GSYDENHM,Sydenham Rail Station,inbound,yes,Northbound,live platform #
+windrush,910GSYDENHM,Sydenham Rail Station,outbound,yes,Southbound,live platform #
+windrush,910GWNDSWRD,Wandsworth Road Rail Station,inbound,yes,Eastbound,live platform #
+windrush,910GWNDSWRD,Wandsworth Road Rail Station,outbound,yes,Westbound,live platform #
+windrush,910GWAPPING,Wapping Rail Station,inbound,yes,Northbound,live platform #
+windrush,910GWAPPING,Wapping Rail Station,outbound,yes,Southbound,live platform #
+windrush,910GWCROYDN,West Croydon Rail Station,inbound,yes,Northbound,only platform word
+windrush,910GWCROYDN,West Croydon Rail Station,outbound,no (terminus arrival side),Northbound,only platform word
+windrush,910GWCHAPEL,Whitechapel Rail Station,inbound,yes,Northbound,live platform #
+windrush,910GWCHAPEL,Whitechapel Rail Station,outbound,yes,Southbound,opposite of live platform #

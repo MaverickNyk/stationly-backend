@@ -43,8 +43,8 @@ Locally (SQLite, not Firestore) `stripe_events` remembers which Stripe event
 ids were handled.
 
 Every collection here is written by the backend's Admin SDK only. Firestore
-security rules must not let the apps or the website read them (check in the
-Firebase console; the rules are not in any repo).
+security rules must not let the apps or the website read them: see
+`docs/FIRESTORE_SECURITY_RULES.md` (deny-all; not yet checked or applied).
 
 ## 3. The accounting ledger: `support_payments`
 
@@ -347,4 +347,8 @@ sender, and waits for background sends between tests (`settle`).
   types; not specific to receipts).
 - The admin console shows website payments in totals but not the payer's
   email.
-- The `support_money_txns` fallback stays until the prod backfill has run.
+- The `support_money_txns` fallback can now be removed: the prod backfill
+  ran on 2026-11-30 (8 entries: 1 Stripe paid, 2 Apple and 5 Google
+  unknown) and prod's `support_money_txns` was empty.
+- Firestore security rules not yet checked or set to deny-all
+  (`docs/FIRESTORE_SECURITY_RULES.md`).
