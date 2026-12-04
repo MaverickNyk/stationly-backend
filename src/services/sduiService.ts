@@ -3,6 +3,7 @@ import { assetUrl } from './assetVersionService';
 import { WhatsNewService } from './whatsNewService';
 import { SupportMoneyConfigService } from './supportMoneyConfigService';
 import { FeatureFlagService } from './featureFlagService';
+import { DirectionSignService } from './directionSignService';
 import { NotificationPolicyService } from './notificationPolicyService';
 import { LineSeverityService } from './lineSeverityService';
 import { LinePaletteService } from './linePaletteService';
@@ -743,6 +744,11 @@ export class SduiService {
                 "board.hero.urgency_min":          "1",      // minutes <= this triggers urgent hero border/pulse
                 "selection.dropdown.cache_ttl_ms": "86400000", // 24h dropdown options cache TTL
                 "station.route_text.max_age_ms":   "1209600000", // 14d route text cache max age before re-resolve
+                // When a direction's name last changed (a platform sign learned or
+                // corrected; DirectionSignService). Boards and cached picker lists
+                // resolved before it are re-resolved, so a corrected "Westbound"
+                // reaches boards saved with the old word.
+                "station.route_text.valid_after_ms": String(DirectionSignService.labelsChangedAtMs()),
                 "support.fetch.min_interval_ms":   "60000",  // 60s min interval between support status fetches
                 "explore.fares.max_days_to_peak":  "14",     // 14d max forward walk for next peak fare window
                 "weather.refresh_interval_ms":     "1800000", // 30 min weather station poll interval

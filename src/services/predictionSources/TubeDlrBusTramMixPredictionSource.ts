@@ -7,6 +7,7 @@ import {
     isLongDeparted,
     resolveDepartingDirection,
 } from './predictionUtils';
+import { compassFromPlatformName, DirectionSignService } from '../directionSignService';
 
 /**
  * Source for every station that is NOT purely elizabeth-line/overground:
@@ -27,6 +28,69 @@ import {
  * surface as "Check Front of Train" at their ARRIVAL time, not their
  * departure.
  */
+const OPPOSITE_SIGN: Record<string, string> = {
+    Northbound: 'Southbound', Southbound: 'Northbound', Eastbound: 'Westbound', Westbound: 'Eastbound',
+};
+
+/**
+ * The direction of an arrival TfL sent WITHOUT one: on the tube these are the
+ * "Check Front of Train" workings, about 1 in 10 Hammersmith & City, District
+ * and Metropolitan arrivals at the evening peak. They used to default to
+ * `outbound`, which put a westbound train on the eastbound board (140 of them
+ * across the network in the 2026-12-03 sample).
+ *
+ * In order, per line at this station (each map conflict-dropped: a key seen
+ * with both directions teaches nothing):
+ *   1. another train on the same platform;
+ *   2. another train on a platform with the same compass word;
+ *   3. the opposite of the direction trains on the opposite word go;
+ *   4. the station's known platform signs ([DirectionSignService.directionForSign]).
+ * Null when none applies; the caller keeps its old default.
+ *
+ * Also used for trains ending their run here ("Check Front of Train" at a
+ * reversing point: Earl's Court, Rayners Lane, Woodford, Baker Street). Their
+ * platform says which way they would leave. Before 2026-12-04.2 they all took
+ * the line's single departing direction, which is right at a true terminus
+ * (Morden: no through trains, so steps 1-3 find nothing and step 4 gives the
+ * departing direction) but put them on the wrong board mid-line.
+ *
+ * ⚠️ Steps 1-3 are mirrored in the Syncer (TubeDlrBusTramMixPredictionSource.java,
+ * `inferMissingDirections`). Change both together.
+ */
+export function directionInference(arrivals: any[], naptanId: string): (arrival: any) => string | null {
+    const byPlatform = new Map<string, string>();
+    const byWord = new Map<string, string>();
+    const put = (m: Map<string, string>, k: string, d: string) => {
+        const seen = m.get(k);
+        m.set(k, seen === undefined || seen === d ? d : '');
+    };
+    for (const a of arrivals) {
+        const dir = String(a?.direction || '').toLowerCase();
+        if (dir !== 'inbound' && dir !== 'outbound') continue;
+        // A train ending its run here carries the direction it ARRIVED in, not
+        // the one its platform departs in: only through trains teach.
+        if (a.destinationNaptanId && a.destinationNaptanId === naptanId) continue;
+        const line = String(a.lineId || '').toLowerCase();
+        const plat = String(a.platformName || '').trim();
+        if (plat && !/unknown/i.test(plat)) put(byPlatform, `${line}|${plat}`, dir);
+        const word = compassFromPlatformName(plat);
+        if (word) put(byWord, `${line}|${word}`, dir);
+    }
+    return (a: any) => {
+        const line = String(a.lineId || '').toLowerCase();
+        const plat = String(a.platformName || '').trim();
+        const word = compassFromPlatformName(plat);
+        const samePlatform = plat && !/unknown/i.test(plat) ? byPlatform.get(`${line}|${plat}`) : undefined;
+        if (samePlatform) return samePlatform;
+        if (!word) return null;
+        const sameWord = byWord.get(`${line}|${word}`);
+        if (sameWord) return sameWord;
+        const oppositeWord = byWord.get(`${line}|${OPPOSITE_SIGN[word]}`);
+        if (oppositeWord) return oppositeWord === 'inbound' ? 'outbound' : 'inbound';
+        return DirectionSignService.directionForSign(line, naptanId, word);
+    };
+}
+
 export class TubeDlrBusTramMixPredictionSource implements PredictionSource {
     readonly name = 'tube-dlr-bus-tram-mix';
 
@@ -53,6 +117,8 @@ export class TubeDlrBusTramMixPredictionSource implements PredictionSource {
         // on the same line — resolve once per line, not per arrival.
         const departingDirByLine = new Map<string, string | null>();
 
+        const missingDirection = directionInference(arrivals, naptanId);
+
         arrivals.forEach(arrival => {
             const lineId = arrival.lineId.toLowerCase();
             const modeName = (arrival.modeName || '').toLowerCase();
@@ -72,13 +138,16 @@ export class TubeDlrBusTramMixPredictionSource implements PredictionSource {
             // departure, but its outbound destination is unknown until TfL
             // assigns the return working at the platform — so show it as
             // "Check Front of Train" (never drop it; keyed on the naptanId, not
-            // the name). Its direction is re-bucketed to the line's single
-            // departing direction here, since the raw entry carries none.
+            // the name). The raw entry carries no direction: its platform
+            // decides ([directionInference]), else the line's single departing
+            // direction (a true terminus).
             const isSelfTerminating = !!arrival.destinationNaptanId && arrival.destinationNaptanId === naptanId;
 
+            const inferred = arrival.direction ? null : missingDirection(arrival);
             let direction = arrival.direction
+                || inferred
                 || (rawPlatform.toLowerCase().includes('inbound') ? 'inbound' : 'outbound');
-            if (isSelfTerminating && !arrival.direction) {
+            if (isSelfTerminating && !arrival.direction && !inferred) {
                 if (!departingDirByLine.has(lineId)) {
                     departingDirByLine.set(lineId, resolveDepartingDirection(naptanId, lineId));
                 }

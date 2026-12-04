@@ -32,6 +32,9 @@ import { LineStatusStreamHub } from '../services/lineStatusStreamHub';
 import { DataCacheService } from '../services/dataCacheService';
 import { StationController } from '../controllers/stationController';
 import { TflApiClient, UnknownStationError, TflUnavailableError } from '../client/TflApiClient';
+import { compassFromPlatformName, learnSigns, mergeSigns, fallbackCompass, compassDirection, DirectionSignService } from '../services/directionSignService';
+import { directionInference, TubeDlrBusTramMixPredictionSource } from '../services/predictionSources/TubeDlrBusTramMixPredictionSource';
+import { resolveRowDirections, routeDirectionAhead } from '../services/predictionSources/predictionUtils';
 import { StationPredictionResponse } from '../models';
 import { DeviceLifecycleService } from '../services/deviceLifecycleService';
 import { UserFcmTokenService } from '../services/userFcmTokenService';
@@ -5899,6 +5902,326 @@ test('admin mirror: change marks survive a sync that started before them, and ac
     AdminMirror.forgetUser('mirror-test-a');
     await new Promise(r => setTimeout(r, 50));
     assert.strictEqual((await AdminMirror.activityRows('2026-11-26', '2026-11-26', 'mirror-test-a')).length, 0);
+});
+
+
+// ── Direction names (DirectionSignService) ─────────────────────────────────
+//
+// The table rows below are TfL's own platform names, surveyed 2026-12-04
+// (Line/{id}/Arrivals, every line). If one of these fails, a passenger is
+// being told the wrong way: check TfL before changing the expectation.
+
+test('signs: the compass word is read from a TfL platform name', () => {
+    assert.strictEqual(compassFromPlatformName('Westbound - Platform 1'), 'Westbound');
+    assert.strictEqual(compassFromPlatformName('Northbound - Platform 7'), 'Northbound');
+    assert.strictEqual(compassFromPlatformName('Platform 2 (eastbound)'), 'Eastbound');
+    assert.strictEqual(compassFromPlatformName('Inner Rail - Platform 1'), null);
+    assert.strictEqual(compassFromPlatformName('Platform 3'), null);
+    assert.strictEqual(compassFromPlatformName(undefined), null);
+});
+
+test('signs: fallback table matches TfL platform signage per line', () => {
+    const want: Array<[string, string, string]> = [
+        ['hammersmith-city', 'Westbound', 'Eastbound'], // was flipped (King's Cross)
+        ['central', 'Westbound', 'Eastbound'],          // was flipped
+        ['waterloo-city', 'Westbound', 'Eastbound'],    // was flipped: inbound runs Bank → Waterloo
+        ['piccadilly', 'Westbound', 'Eastbound'],       // was Southbound/Northbound
+        ['jubilee', 'Northbound', 'Southbound'],        // majority; Westbound/Eastbound stations are learned
+        ['metropolitan', 'Northbound', 'Southbound'],   // majority; King's Cross–Aldgate are learned
+        ['district', 'Westbound', 'Eastbound'],
+        ['victoria', 'Southbound', 'Northbound'],
+        ['northern', 'Southbound', 'Northbound'],
+        ['bakerloo', 'Southbound', 'Northbound'],
+        ['elizabeth', 'Eastbound', 'Westbound'],
+        ['tram', 'Eastbound', 'Westbound'],
+        ['circle', 'Westbound', 'Eastbound'],           // was Clockwise/Anticlockwise: no platform says that
+        ['liberty', 'Westbound', 'Eastbound'],          // was Northbound/Southbound: Romford-Upminster runs east-west
+        ['dlr', 'Northbound', 'Southbound'],            // majority; the Beckton/Woolwich branches are in the seed
+        ['mildmay', 'Eastbound', 'Westbound'],
+        ['windrush', 'Northbound', 'Southbound'],
+        ['suffragette', 'Westbound', 'Eastbound'],
+        ['lioness', 'Southbound', 'Northbound'],
+        ['weaver', 'Southbound', 'Northbound'],
+    ];
+    for (const [line, inbound, outbound] of want) {
+        assert.strictEqual(fallbackCompass(line, 'inbound'), inbound, `${line} inbound`);
+        assert.strictEqual(fallbackCompass(line, 'outbound'), outbound, `${line} outbound`);
+    }
+});
+
+test('signs: a near-unanimous word per station wins; odd trains and contradictions are dropped', () => {
+    const a = (lineId: string, naptanId: string, direction: string, platformName: string) => ({ lineId, naptanId, direction, platformName });
+    const learned = learnSigns([
+        // King's Cross, H&C: the real signs, 9 of 10 (one odd train is tolerated)
+        ...Array.from({ length: 9 }, () => a('hammersmith-city', '940GZZLUKSX', 'inbound', 'Westbound - Platform 1')),
+        a('hammersmith-city', '940GZZLUKSX', 'inbound', 'Eastbound - Platform 2'), // odd one out
+        a('hammersmith-city', '940GZZLUKSX', 'outbound', 'Eastbound - Platform 2'),
+        a('hammersmith-city', '940GZZLUKSX', 'outbound', 'Eastbound - Platform 2'),
+        a('hammersmith-city', '940GZZLUKSX', '', 'Westbound - Platform 1'),          // no direction: ignored
+        // seen once: not a sign yet
+        a('jubilee', '940GZZLUCYF', 'inbound', 'Westbound - Platform 1'),
+        // both directions the same word: contradictory, dropped
+        a('circle', '940GZZLUERC', 'inbound', 'Eastbound - Platform 1'),
+        a('circle', '940GZZLUERC', 'inbound', 'Eastbound - Platform 1'),
+        a('circle', '940GZZLUERC', 'outbound', 'Eastbound - Platform 2'),
+        a('circle', '940GZZLUERC', 'outbound', 'Eastbound - Platform 2'),
+    ]);
+    assert.deepStrictEqual(learned, { 'hammersmith-city': { '940GZZLUKSX': { inbound: 'Westbound', outbound: 'Eastbound' } } });
+});
+
+test('signs: a survey adds and corrects, and keeps what it did not see', () => {
+    const known = { jubilee: { A: { inbound: 'Northbound', outbound: 'Southbound' } }, central: { B: { inbound: 'Eastbound' } } } as any;
+    const same = mergeSigns(known, { jubilee: { A: { inbound: 'Northbound' } } } as any);
+    assert.strictEqual(same.changed, false);
+    const fixed = mergeSigns(known, { central: { B: { inbound: 'Westbound', outbound: 'Eastbound' } } } as any);
+    assert.strictEqual(fixed.changed, true);
+    assert.deepStrictEqual(fixed.signs.central.B, { inbound: 'Westbound', outbound: 'Eastbound' });
+    assert.deepStrictEqual(fixed.signs.jubilee.A, { inbound: 'Northbound', outbound: 'Southbound' });
+    assert.deepStrictEqual(known.central.B, { inbound: 'Eastbound' }, 'input not mutated');
+    // A new word for one direction that equals the other's stored word drops the stale one.
+    const flip = mergeSigns({ x: { S: { inbound: 'Eastbound', outbound: 'Westbound' } } } as any, { x: { S: { outbound: 'Eastbound' } } } as any);
+    assert.deepStrictEqual(flip.signs.x.S, { outbound: 'Eastbound' });
+});
+
+test('signs: a learned station sign beats the line table; buses stay "Towards"', () => {
+    DirectionSignService.adopt({ signs: { jubilee: { '940GZZLUCYF': { inbound: 'Westbound', outbound: 'Eastbound' } } }, changedAtMs: 5 });
+    try {
+        assert.strictEqual(compassDirection('jubilee', 'inbound', 'tube', ['940GZZLUCYF']), 'Westbound'); // Canary Wharf
+        assert.strictEqual(compassDirection('jubilee', 'inbound', 'tube', ['940GZZLUBST']), 'Northbound'); // Baker Street: seed
+        assert.strictEqual(compassDirection('jubilee', 'outbound', 'tube'), 'Southbound');
+        assert.strictEqual(compassDirection('73', 'inbound', 'bus', ['490000001']), 'Towards');
+        assert.strictEqual(DirectionSignService.labelsChangedAtMs(), 5);
+        // Only one side's sign known (King's Cross, Metropolitan): the other is its opposite.
+        DirectionSignService.adopt({ signs: { metropolitan: { '940GZZLUKSX': { outbound: 'Eastbound' } } } });
+        assert.strictEqual(compassDirection('metropolitan', 'inbound', 'tube', ['940GZZLUKSX']), 'Westbound');
+        assert.strictEqual(compassDirection('metropolitan', 'outbound', 'tube', ['940GZZLUKSX']), 'Eastbound');
+        assert.strictEqual(compassDirection('metropolitan', 'inbound', 'tube', ['940GZZLUWYP']), 'Northbound');
+    } finally {
+        DirectionSignService.adopt(undefined);
+    }
+});
+
+test('signs: the built-in seed answers before any survey, and a stored sign beats it', () => {
+    DirectionSignService.adopt(undefined);
+    // From TfL's own platform names (seed, 2026-12-03 evening peak).
+    assert.strictEqual(compassDirection('hammersmith-city', 'inbound', 'tube', ['940GZZLUKSX']), 'Westbound');
+    assert.strictEqual(compassDirection('metropolitan', 'inbound', 'tube', ['940GZZLUKSX']), 'Westbound');
+    assert.strictEqual(compassDirection('circle', 'inbound', 'tube', ['940GZZLUKSX']), 'Westbound');
+    assert.strictEqual(compassDirection('jubilee', 'inbound', 'tube', ['940GZZLUCYF']), 'Westbound');
+    assert.strictEqual(compassDirection('metropolitan', 'inbound', 'tube', ['940GZZLUWYP']), 'Northbound');
+    DirectionSignService.adopt({ signs: { jubilee: { '940GZZLUCYF': { inbound: 'Eastbound', outbound: 'Westbound' } } } });
+    try {
+        assert.strictEqual(compassDirection('jubilee', 'inbound', 'tube', ['940GZZLUCYF']), 'Eastbound');
+    } finally {
+        DirectionSignService.adopt(undefined);
+    }
+});
+
+test('signs: a split vote is not a sign (High Street Kensington, District)', () => {
+    const a = (direction: string, platformName: string) => ({ lineId: 'district', naptanId: '940GZZLUHSK', direction, platformName });
+    // 2026-12-03: trains reversing in bay platforms 3-4 (signed Westbound) outvoted
+    // the through platform 2 (Eastbound). A bare majority learned the wrong word.
+    assert.deepStrictEqual(learnSigns([
+        a('outbound', 'Westbound - Platform 3'), a('outbound', 'Westbound - Platform 4'), a('outbound', 'Eastbound - Platform 2'),
+    ]), {});
+    // Unanimous is learned.
+    assert.deepStrictEqual(learnSigns([a('outbound', 'Eastbound - Platform 2'), a('outbound', 'Eastbound - Platform 2')]),
+        { district: { '940GZZLUHSK': { outbound: 'Eastbound' } } });
+    DirectionSignService.adopt(undefined);
+    // The seed gives it the Circle's words for the platforms the two lines share.
+    assert.strictEqual(compassDirection('district', 'outbound', 'tube', ['940GZZLUHSK']), 'Eastbound');
+    assert.strictEqual(compassDirection('circle', 'outbound', 'tube', ['940GZZLUHSK']), 'Eastbound');
+    assert.strictEqual(compassDirection('district', 'inbound', 'tube', ['940GZZLUHSK']), 'Westbound');
+});
+
+test('signs: the seed names every line, including those whose platforms carry no compass', () => {
+    DirectionSignService.adopt(undefined);
+    // [line, station, direction, TfL's sign] - from the 2026-12-04 audit. Each was
+    // wrong before it (the per-line table, or "Clockwise").
+    const want: Array<[string, string, string, string]> = [
+        ['dlr', '940GZZDLBEC', 'inbound', 'Westbound'],          // Beckton: leaves towards Gallions Reach
+        ['dlr', '940GZZDLLIM', 'inbound', 'Westbound'],          // Limehouse
+        ['dlr', '940GZZDLLIM', 'outbound', 'Eastbound'],
+        ['circle', '940GZZLUPAC', 'inbound', 'Westbound'],       // Paddington (H&C/Circle)
+        ['circle', '940GZZLUNHG', 'outbound', 'Eastbound'],      // Notting Hill Gate
+        ['mildmay', '910GSHPDSB', 'inbound', 'Northbound'],     // Shepherd's Bush
+        ['mildmay', '910GSHPDSB', 'outbound', 'Southbound'],
+        ['windrush', '910GDENMRKH', 'inbound', 'Eastbound'],     // Denmark Hill (Clapham branch)
+        ['jubilee', '940GZZLUSTD', 'inbound', 'Westbound'],      // Stratford
+        ['liberty', '910GEMRSPKH', 'outbound', 'Eastbound'],     // Emerson Park: one platform, travel direction
+        // Ilford: TfL labels every train "outbound" here, so a vote on its labels
+        // is a coin toss (19 v 16). The route says inbound = towards Shenfield.
+        ['elizabeth', '910GILFORD', 'inbound', 'Eastbound'],
+        ['elizabeth', '910GILFORD', 'outbound', 'Westbound'],
+        ['dlr', '940GZZDLSTD', 'outbound', 'Southbound'],        // junction: the Woolwich Arsenal platform
+        ['dlr', '940GZZDLPOP', 'outbound', 'Eastbound'],         // junction: the Beckton platform
+        // Unchanged and right before: still right.
+        ['victoria', '940GZZLUKSX', 'inbound', 'Southbound'],
+        ['piccadilly', '940GZZLUKSX', 'outbound', 'Eastbound'],
+    ];
+    for (const [line, stop, dir, sign] of want) {
+        assert.strictEqual(compassDirection(line, dir, 'tube', [stop]), sign, `${line} ${stop} ${dir}`);
+    }
+});
+
+test('signs: only what a survey saw is stored; a stale stored copy cannot mask the seed', async () => {
+    DirectionSignService.adopt(undefined);
+    // A stored word for ONE station replaces the seed there and nowhere else.
+    DirectionSignService.adopt({ signs: { dlr: { '940GZZDLBEC': { inbound: 'Northbound', outbound: 'Southbound' } } } });
+    try {
+        assert.strictEqual(compassDirection('dlr', 'inbound', 'tube', ['940GZZDLBEC']), 'Northbound');
+        assert.strictEqual(compassDirection('dlr', 'inbound', 'tube', ['940GZZDLLIM']), 'Westbound', 'seed elsewhere');
+    } finally {
+        DirectionSignService.adopt(undefined);
+    }
+});
+
+test('signs: reverse lookup finds the direction a platform sign belongs to', () => {
+    DirectionSignService.adopt(undefined);
+    assert.strictEqual(DirectionSignService.directionForSign('hammersmith-city', '940GZZLUKSX', 'Westbound'), 'inbound');
+    assert.strictEqual(DirectionSignService.directionForSign('hammersmith-city', '940GZZLUKSX', 'Eastbound'), 'outbound');
+    assert.strictEqual(DirectionSignService.directionForSign('hammersmith-city', '940GZZLUKSX', null), null);
+    // One-platform stop signed the same both ways: no answer rather than a guess.
+    assert.strictEqual(DirectionSignService.directionForSign('tram', '940GZZCRCHR', 'Westbound'), null);
+});
+
+test('directions: trains TfL sends without a direction are not filed as outbound blindly', () => {
+    DirectionSignService.adopt(undefined);
+    const KSX = '940GZZLUKSX';
+    const t = (direction: string, platformName: string, lineId = 'hammersmith-city') =>
+        ({ lineId, naptanId: KSX, direction, platformName, towards: 'Check Front of Train' });
+    // 1. same platform as a train that has a direction
+    let infer = directionInference([t('inbound', 'Westbound - Platform 1')], KSX);
+    assert.strictEqual(infer(t('', 'Westbound - Platform 1')), 'inbound');
+    // 2. same compass word, other platform number
+    infer = directionInference([t('inbound', 'Westbound - Platform 1')], KSX);
+    assert.strictEqual(infer(t('', 'Westbound - Platform 9')), 'inbound');
+    // 3. only the opposite word has directed trains
+    infer = directionInference([t('outbound', 'Eastbound - Platform 2')], KSX);
+    assert.strictEqual(infer(t('', 'Westbound - Platform 1')), 'inbound');
+    // 4. no other trains at all: the station's own signs
+    infer = directionInference([], KSX);
+    assert.strictEqual(infer(t('', 'Westbound - Platform 1')), 'inbound');
+    assert.strictEqual(infer(t('', 'Eastbound - Platform 2')), 'outbound');
+    // A platform used both ways teaches nothing; no word and no peers: no answer.
+    infer = directionInference([t('inbound', 'Platform 3'), t('outbound', 'Platform 3')], KSX);
+    assert.strictEqual(infer(t('', 'Platform 3')), null);
+    // Another line's trains never decide this one.
+    infer = directionInference([t('outbound', 'Westbound - Platform 1', 'circle')], KSX);
+    assert.strictEqual(infer(t('', 'Westbound - Platform 1')), 'inbound', 'H&C seed, not the Circle train');
+});
+
+test('directions: a train ending its run mid-line follows its platform (Earl\'s Court)', async () => {
+    DirectionSignService.adopt(undefined);
+    const ECT = '940GZZLUECT';
+    const soon = new Date(Date.now() + 4 * 60_000).toISOString();
+    const t = (direction: string, platformName: string, destinationNaptanId: string, towards: string) => ({
+        lineId: 'district', lineName: 'District', modeName: 'tube', naptanId: ECT, direction, platformName,
+        expectedArrival: soon, towards, destinationNaptanId,
+    });
+    const lines = await new TubeDlrBusTramMixPredictionSource().buildStationPredictions({
+        naptanId: ECT,
+        arrivals: Promise.resolve([
+            t('inbound', 'Westbound - Platform 4', '940GZZLURMD', 'Richmond'),   // through train, westbound platform
+            t('outbound', 'Eastbound - Platform 2', '940GZZLUUPM', 'Upminster'), // through train, eastbound platform
+            t('', 'Westbound - Platform 3', ECT, ''),                            // terminates here, westbound platform
+        ]),
+    } as any);
+    const d = lines.district.dirs;
+    assert.strictEqual(d.inbound.preds.length, 2, 'terminating train on the westbound board');
+    assert.ok(d.inbound.preds.some((p: any) => p.displayName === 'Check Front of Train'));
+    assert.strictEqual(d.outbound.preds.length, 1);
+    // A terminating train never teaches its platform's direction: it carries the one it arrived in.
+    const infer = directionInference([t('outbound', 'Westbound - Platform 3', ECT, '')], ECT);
+    assert.strictEqual(infer(t('', 'Westbound - Platform 3', '940GZZLURMD', 'Check Front of Train')), 'inbound', 'from the seed, not the terminating train');
+});
+
+test('directions: a direction-less westbound train lands on the westbound board', async () => {
+    DirectionSignService.adopt(undefined);
+    const KSX = '940GZZLUKSX';
+    const soon = new Date(Date.now() + 3 * 60_000).toISOString();
+    const lines = await new TubeDlrBusTramMixPredictionSource().buildStationPredictions({
+        naptanId: KSX,
+        arrivals: Promise.resolve([
+            { lineId: 'hammersmith-city', lineName: 'Hammersmith & City', modeName: 'tube', naptanId: KSX, direction: 'outbound',
+              platformName: 'Eastbound - Platform 2', expectedArrival: soon, towards: 'Barking', destinationNaptanId: '940GZZLUBKG' },
+            { lineId: 'hammersmith-city', lineName: 'Hammersmith & City', modeName: 'tube', naptanId: KSX, direction: '',
+              platformName: 'Westbound - Platform 1', expectedArrival: soon, towards: 'Check Front of Train' },
+        ]),
+    } as any);
+    const hc = lines['hammersmith-city'];
+    assert.strictEqual(hc.dirs.inbound?.preds.length, 1, 'westbound train on the inbound (Westbound) board');
+    assert.strictEqual(hc.dirs.outbound?.preds.length, 1);
+    assert.strictEqual(hc.dirs.outbound.preds[0].displayName, 'Barking');
+});
+
+test("directions: a destination's direction comes from the route, not TfL's label (Ilford)", () => {
+    // 2026-12-04: TfL labelled EVERY Elizabeth line train at Ilford "outbound",
+    // so Paddington and Shenfield trains shared one board. The picker decides
+    // a direction's destinations from the route sequences; the board must too.
+    const prev = DataCacheService.getRoute('elizabeth');
+    DataCacheService.setRoute('elizabeth', {
+        id: 'elizabeth', directions: [],
+        sequences: {
+            inbound: [['910GLIVST', '910GSTFD', '910GILFORD', '910GSVNKNGS', '910GSHENFLD']],
+            outbound: [['910GSHENFLD', '910GSVNKNGS', '910GILFORD', '910GSTFD', '910GLIVST', '910GPADTON']],
+        },
+    });
+    try {
+        assert.strictEqual(routeDirectionAhead('elizabeth', '910GILFORD', '910GSHENFLD'), 'inbound');
+        assert.strictEqual(routeDirectionAhead('elizabeth', '910GILFORD', '910GPADTON'), 'outbound');
+        assert.strictEqual(routeDirectionAhead('elizabeth', '910GILFORD', '910GSTFD'), 'outbound');
+        assert.strictEqual(routeDirectionAhead('elizabeth', '910GILFORD', '910GNOWHERE'), '', 'off-route: no answer');
+        assert.strictEqual(routeDirectionAhead('elizabeth', '910GILFORD', 'unknown'), '');
+        assert.strictEqual(routeDirectionAhead('weaver', '910GILFORD', '910GSHENFLD'), '', 'no route cached');
+        // Ahead both ways (a loop): no answer rather than a guess.
+        DataCacheService.setRoute('elizabeth', { sequences: { inbound: [['A', 'B', 'C']], outbound: [['X', 'B', 'C']] } });
+        assert.strictEqual(routeDirectionAhead('elizabeth', 'B', 'C'), '');
+        // Routes read from Firestore carry sequencesJson, not sequences.
+        DataCacheService.setRoute('elizabeth', { sequencesJson: JSON.stringify({ inbound: [['P', 'Q']], outbound: [['Q', 'P']] }) });
+        assert.strictEqual(routeDirectionAhead('elizabeth', 'P', 'Q'), 'inbound');
+    } finally {
+        DataCacheService.setRoute('elizabeth', prev);
+    }
+});
+
+test('directions: live labels are checked against the route before use (Liverpool St, Ilford)', () => {
+    const row = (lineId: string, routeDir: string, liveDir: string, towardsDir = '') => ({ lineId, routeDir, liveDir, towardsDir, direction: '' });
+    // Liverpool St: live labels consistently the reverse of the route.
+    const lst = [row('elizabeth', 'inbound', 'outbound'), row('elizabeth', 'outbound', 'inbound'), row('elizabeth', '', 'outbound')];
+    resolveRowDirections(lst);
+    assert.deepStrictEqual(lst.map(r => r.direction), ['inbound', 'outbound', 'inbound'], 'leftover row flipped with the rest');
+    // Ilford: live labels mixed against the route (all "outbound"): not used.
+    const ilf = [row('elizabeth', 'inbound', 'outbound'), row('elizabeth', 'outbound', 'outbound'), row('elizabeth', '', 'outbound', 'outbound')];
+    resolveRowDirections(ilf);
+    assert.deepStrictEqual(ilf.map(r => r.direction), ['inbound', 'outbound', 'outbound'], 'falls to towardsDir, not the live label');
+    const ilf2 = [row('elizabeth', 'inbound', 'outbound'), row('elizabeth', 'outbound', 'outbound'), row('elizabeth', '', 'outbound')];
+    resolveRowDirections(ilf2);
+    assert.strictEqual(ilf2[2].direction, '', 'left for the platform / uniformity passes');
+    // Agreeing or no route answers: live labels as they are; lines are separate.
+    const ok = [row('windrush', 'inbound', 'inbound'), row('windrush', '', 'outbound'), row('mildmay', '', 'inbound')];
+    resolveRowDirections(ok);
+    assert.deepStrictEqual(ok.map(r => r.direction), ['inbound', 'outbound', 'inbound']);
+});
+
+test('directions: bad route data never throws (null branches)', () => {
+    const prev = DataCacheService.getRoute('elizabeth');
+    DataCacheService.setRoute('elizabeth', { sequences: { inbound: null, outbound: [null, ['A', 'B']] } });
+    try {
+        assert.strictEqual(routeDirectionAhead('elizabeth', new Set(['A']), 'B'), 'outbound');
+    } finally {
+        DataCacheService.setRoute('elizabeth', prev);
+    }
+});
+
+test('signs: trains ending their run at a station teach no sign', () => {
+    const t = (direction: string, platformName: string, dest = 'X') => ({ lineId: 'northern', naptanId: '940GZZLUMDN', destinationNaptanId: dest, direction, platformName });
+    const learned = learnSigns([
+        t('inbound', 'Northbound - Platform 2', '940GZZLUMDN'),
+        t('inbound', 'Northbound - Platform 3', '940GZZLUMDN'),
+        t('inbound', 'Northbound - Platform 5', '940GZZLUMDN'),
+    ]);
+    assert.deepStrictEqual(learned, {});
 });
 
 main();

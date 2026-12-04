@@ -158,6 +158,16 @@ export class TflApiClient {
     }
 
     /**
+     * Every predicted arrival on a line, across all its stops. One call per
+     * line; used by DirectionSignService to read the compass word TfL prints
+     * on each platform ("Westbound - Platform 1").
+     */
+    static async getLineArrivals(lineId: string): Promise<any[]> {
+        const response = await tflClient.get(`/Line/${encodeURIComponent(lineId)}/Arrivals`);
+        return Array.isArray(response.data) ? response.data : [];
+    }
+
+    /**
      * Get Nearby Stop Points (Stations and Bus Stops)
      */
     static async getNearbyStopPoints(lat: number, lon: number, radius: number): Promise<any[]> {

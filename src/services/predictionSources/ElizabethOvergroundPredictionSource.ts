@@ -11,6 +11,9 @@ import {
     readNaptan,
     resolveDepartingDirection,
     resolveDirectionTowards,
+    resolveRowDirections,
+    routeDirectionAhead,
+    stationHereIds,
 } from './predictionUtils';
 
 /** One usable board entry, held until direction resolution completes. */
@@ -21,8 +24,14 @@ interface BoardRow {
     platform: string;
     destId: string;
     displayName: string;
-    /** '' until resolved; filled by the two-pass assignment below. */
+    /** '' until resolved; see resolveRowDirections and the passes after it. */
     direction: string;
+    /** Where the destination lies ahead on the route (the picker's rule), or ''. */
+    routeDir: string;
+    /** TfL's live label for this train (by destination, then platform), or ''. */
+    liveDir: string;
+    /** Route direction whose destination list has it, when the route is trusted here. */
+    towardsDir: string;
 }
 
 /**
@@ -123,9 +132,10 @@ export class ElizabethOvergroundPredictionSource implements PredictionSource {
         // collapsed. Two real trains can't share one platform at one minute.
         const seenRows = new Set<string>();
         const rows: BoardRow[] = [];
+        const here = stationHereIds(naptanId);
         (await boardEntries).forEach(({ lineId, modeName, entries }) => {
             entries.forEach(entry => {
-                const row = this.toBoardRow(naptanId, lineId, modeName, entry,
+                const row = this.toBoardRow(naptanId, here, lineId, modeName, entry,
                     directionByPlatform, directionByDestination, routeTrusted);
                 if (!row) return;
                 const key = `${row.lineId}|${row.destId}|${row.eta}|${row.rawPlatform}`;
@@ -134,6 +144,9 @@ export class ElizabethOvergroundPredictionSource implements PredictionSource {
                 rows.push(row);
             });
         });
+
+        // Direction pass 1: the route first, TfL's live labels checked against it.
+        resolveRowDirections(rows);
 
         // Direction pass 2: platforms on these railways are direction-bound,
         // so rows the confident signals missed (mid-line short workings like
@@ -220,6 +233,7 @@ export class ElizabethOvergroundPredictionSource implements PredictionSource {
     /** Filters one raw board entry; null when it must not reach the board. */
     private toBoardRow(
         naptanId: string,
+        here: Set<string>,
         lineId: string,
         modeName: string,
         entry: any,
@@ -259,21 +273,24 @@ export class ElizabethOvergroundPredictionSource implements PredictionSource {
         // tfl.gov.uk (verified live: Hackney Central 16:31, Highbury 16:38
         // departures present on countdown+tfl.gov.uk, missing from us).
 
-        // Direction pass 1 — confident signals only. The departures feed has
-        // no direction field, so: destination→direction learned from countdown
-        // arrivals FIRST — it mirrors prod's per-train raw labels and drops
-        // conflicting destinations, so it reproduces prod's bucketing even
-        // where TfL labels are inconsistent per platform (Romford: Gidea Park
-        // workings inbound + Shenfield trains outbound on the SAME Platform 5;
-        // a platform-first lookup flipped the Shenfield group vs prod) →
-        // "inbound" in the platform text → platform→direction map (conflict-
-        // dropped, real platforms only) → the route direction whose
-        // destination list contains this train's destination (works at any
-        // hour, unlike the learned maps).
-        const direction = directionByDestination.get(entry.destinationNaptanId || '')
+        // Direction signals, combined later by resolveRowDirections (the
+        // departures feed has no direction field):
+        //  - routeDir: where the destination lies ahead on the route, the
+        //    picker's own rule. Wins where it answers.
+        //  - liveDir: TfL's live label. Destination→direction learned from the
+        //    countdown arrivals first (conflict-dropped; Romford Platform 5
+        //    carries Gidea Park workings inbound and Shenfield trains outbound,
+        //    so platform-first flipped them), then "inbound" in the platform
+        //    text, then platform→direction (real platforms only). Used only
+        //    where the route cannot answer, and only if it agrees with the
+        //    route elsewhere at this station (flipped if consistently reversed).
+        //  - towardsDir: the route direction whose destination list has it,
+        //    when the route is trusted here (works at any hour).
+        const routeDir = routeDirectionAhead(lineId, here, entry.destinationNaptanId);
+        const liveDir = directionByDestination.get(entry.destinationNaptanId || '')
             || (rawPlatform.toLowerCase().includes('inbound') ? 'inbound' : '')
-            || (isUnassignedPlatform(rawPlatform) ? '' : directionByPlatform.get(rawPlatform) || '')
-            || (routeTrusted(lineId) ? resolveDirectionTowards(lineId, entry.destinationNaptanId) : '');
+            || (isUnassignedPlatform(rawPlatform) ? '' : directionByPlatform.get(rawPlatform) || '');
+        const towardsDir = routeTrusted(lineId) ? resolveDirectionTowards(lineId, entry.destinationNaptanId) || '' : '';
 
         return {
             lineId,
@@ -284,7 +301,10 @@ export class ElizabethOvergroundPredictionSource implements PredictionSource {
             // Same cleaner as the countdown source, so "Reading Rail
             // Station" renders identically from either feed.
             displayName: cleanDestinationName(entry.destinationName),
-            direction,
+            direction: '',
+            routeDir,
+            liveDir,
+            towardsDir,
         };
     }
 

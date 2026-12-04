@@ -6,6 +6,7 @@ import { LineInfo, LineRouteResponse, LineStatusResponse, TransportMode } from '
 
 import { GOOD_SERVICE_MESSAGES, TFL_LINE_COLORS, shortNameFor } from '../utils/tflUtils';
 import { DataCacheService } from '../services/dataCacheService';
+import { compassDirection } from '../services/directionSignService';
 import { LocalDbService } from '../services/localDbService';
 import { nowMs, toIso, toEpochMs } from '../utils/timestamps';
 import { encodeRouteForFirestore, decodeRouteFromFirestore } from '../utils/routeEncoding';
@@ -151,55 +152,6 @@ function commonPrefix(lists: RouteStop[][]): RouteStop[] {
         if (lists.every(l => l[i]?.id === v.id)) out.push(v); else break;
     }
     return out;
-}
-
-/** Maps raw TfL inbound/outbound directions to clean passenger-facing compass points for rail/tube modes. */
-function getCompassDirection(lineId: string, direction: string, modeName?: string): string {
-    const dirLower = direction.toLowerCase();
-    const modeLower = (modeName || '').toLowerCase();
-
-    // Buses: "Towards" is perfectly clear on its own, no inbound/outbound or compass direction needed
-    if (modeLower === 'bus') {
-        return 'Towards';
-    }
-
-    switch (lineId.toLowerCase()) {
-        case 'victoria':
-        case 'northern':
-        case 'bakerloo':
-        case 'piccadilly': // Piccadilly operates strictly under Northbound/Southbound platform signage
-        case 'lioness':    // Overground Euston to Watford
-        case 'weaver':     // Overground Liverpool St to Enfield/Cheshunt
-            return dirLower === 'inbound' ? 'Southbound' : 'Northbound';
-        case 'dlr':
-            return dirLower === 'inbound' ? 'Northbound' : 'Southbound';
-        case 'windrush':   // Overground Highbury to Croydon/Clapham
-        case 'liberty':    // Overground Romford to Upminster
-            return dirLower === 'inbound' ? 'Northbound' : 'Southbound';
-        case 'mildmay':    // Overground Stratford to Richmond/Clapham
-            return dirLower === 'inbound' ? 'Eastbound' : 'Westbound';
-        case 'suffragette': // Overground Gospel Oak to Barking Riverside
-            return dirLower === 'inbound' ? 'Westbound' : 'Eastbound';
-        case 'circle':      // Circle operates as a loop (Inner / Outer Rail)
-            return dirLower === 'inbound' ? 'Clockwise' : 'Anticlockwise';
-        case 'district':
-        case 'metropolitan':
-            // Audited against live route data: TfL labels the WESTERN/outer termini
-            // as 'inbound' on these lines, so inbound = Westbound — the opposite of
-            // the default E/W rule:
-            //   District:     inbound = Wimbledon/Richmond/Ealing Broadway/Kensington Olympia (Aldgate-side is Eastbound)
-            //   Metropolitan: inbound = Amersham/Chesham/Watford/Uxbridge (Aldgate is the eastern end → Eastbound)
-            // (Northern was checked too — it's already correct: inbound→Southbound = Morden.)
-            return dirLower === 'inbound' ? 'Westbound' : 'Eastbound';
-        case 'central':
-        case 'jubilee':
-        case 'hammersmith-city':
-        case 'elizabeth':
-        case 'waterloo-city':
-        default:
-            // Standard east/west mapping
-            return dirLower === 'inbound' ? 'Eastbound' : 'Westbound';
-    }
 }
 
 function assignGoodServiceReason(statusSeverityDescription: string, currentReason?: string, prevReason?: string): string {
@@ -978,7 +930,9 @@ export class LineController {
                     if (!towardsLabel && commonStations.length > 0) towardsLabel = commonStations[0];
                     if (!towardsLabel && reachableDestinations.length > 0) towardsLabel = formatDestination(reachableDestinations[0].name);
 
-                    const compassDir = getCompassDirection(lineId, dir.direction, routeData.modeName);
+                    // The station's own platform sign where TfL has shown us one, else the
+                    // per-line table. See DirectionSignService.
+                    const compassDir = compassDirection(lineId, dir.direction, routeData.modeName, stationIds);
                     const label = towardsLabel
                         ? (routeData.modeName === 'bus' ? `Towards ${towardsLabel}` : `${compassDir} towards ${towardsLabel}`)
                         : compassDir;
