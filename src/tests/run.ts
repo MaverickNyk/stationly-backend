@@ -30,11 +30,14 @@ import { StationStreamHub } from '../services/stationStreamHub';
 import { StreamPrefetch } from '../services/streamPrefetch';
 import { LineStatusStreamHub } from '../services/lineStatusStreamHub';
 import { DataCacheService } from '../services/dataCacheService';
+import { LineController } from '../controllers/lineController';
 import { StationController } from '../controllers/stationController';
 import { TflApiClient, UnknownStationError, TflUnavailableError } from '../client/TflApiClient';
 import { compassFromPlatformName, learnSigns, mergeSigns, fallbackCompass, compassDirection, DirectionSignService } from '../services/directionSignService';
 import { directionInference, TubeDlrBusTramMixPredictionSource } from '../services/predictionSources/TubeDlrBusTramMixPredictionSource';
 import { resolveRowDirections, routeDirectionAhead } from '../services/predictionSources/predictionUtils';
+import { encodeRouteForFirestore } from '../utils/routeEncoding';
+import { RouteRefreshService, routeContent, boardingIndex } from '../services/routeRefreshService';
 import { StationPredictionResponse } from '../models';
 import { DeviceLifecycleService } from '../services/deviceLifecycleService';
 import { UserFcmTokenService } from '../services/userFcmTokenService';
@@ -6222,6 +6225,112 @@ test('signs: trains ending their run at a station teach no sign', () => {
         t('inbound', 'Northbound - Platform 5', '940GZZLUMDN'),
     ]);
     assert.deepStrictEqual(learned, {});
+});
+
+// ── Bus directions (docs/BUS_DIRECTIONS.md) ──
+// Route 7 as staging had it on 2026-12-04: destinations still say Oxford
+// Circus (old), the stop lists (refreshed later) end at Marble Arch.
+const route7 = () => ({
+    id: 't7', name: '7', modeName: 'bus',
+    directions: [
+        { direction: 'inbound', destinations: [{ id: 'BRUNEL', name: 'Brunel Road' }] },
+        { direction: 'outbound', destinations: [{ id: 'OXCIRC', name: 'Oxford Circus Station / John Lewis' }] },
+    ],
+    sequences: { inbound: [['MARBLE', 'PADD_F', 'BRUNEL']], outbound: [['BRUNEL', 'PADD_H', 'MARBLE']] },
+    sequenceVias: { inbound: [null], outbound: [null] },
+    stationNames: { MARBLE: 'Marble Arch Station / Edgware Road', PADD_F: 'Paddington', PADD_H: 'Paddington', BRUNEL: 'Brunel Road' },
+});
+
+test('bus: a stale destination is named from where the stop list ends, never a bare "Towards"', () => {
+    const out = LineController.directionsFor(route7(), 't7', 'PADD_H', 'bus');
+    assert.strictEqual(out.length, 1, 'only outbound boards at PADD_H');
+    assert.strictEqual(out[0].id, 'outbound');
+    assert.deepStrictEqual(out[0].destinations.map((d: any) => d.id), ['MARBLE']);
+    assert.ok(/^Towards Marble Arch/.test(out[0].label), out[0].label);
+    assert.deepStrictEqual(out[0].upcomingStops.map((s: any) => s.id), ['MARBLE']);
+});
+
+test('bus: matching destinations are left exactly as they were', () => {
+    const out = LineController.directionsFor(route7(), 't7', 'PADD_F', 'bus');
+    assert.strictEqual(out.length, 1);
+    assert.deepStrictEqual(out[0].destinations.map((d: any) => d.name), ['Brunel Road']);
+});
+
+test('bus: the last stop of a run and a stop off the route board nothing', () => {
+    assert.deepStrictEqual(LineController.directionsFor(route7(), 't7', 'NOT_ON_ROUTE', 'bus'), []);
+    // MARBLE ends outbound but starts inbound: boardable inbound only.
+    assert.deepStrictEqual(LineController.directionsFor(route7(), 't7', 'MARBLE', 'bus').map((d: any) => d.id), ['inbound']);
+});
+
+test('bus: boardableAt says no at a set-down-only stop and off the route, null with no stop lists', () => {
+    const r = { sequences: { inbound: [['A', 'B', 'END']], outbound: [['X', 'Y']] } };
+    assert.strictEqual(RouteRefreshService.boardableAt(r, new Set(['B'])), true);
+    assert.strictEqual(RouteRefreshService.boardableAt(r, new Set(['END'])), false);
+    assert.strictEqual(RouteRefreshService.boardableAt(r, new Set(['Y'])), false);
+    assert.strictEqual(RouteRefreshService.boardableAt(r, new Set(['ELSEWHERE'])), false);
+    assert.strictEqual(RouteRefreshService.boardableAt({ sequencesJson: JSON.stringify({ inbound: [['P', 'Q']] }) }, new Set(['P'])), true);
+    assert.strictEqual(RouteRefreshService.boardableAt({ directions: [] }, new Set(['P'])), null);
+});
+
+test('bus: a route is stale until fully rebuilt; lastUpdatedTime alone does not count', () => {
+    assert.strictEqual(RouteRefreshService.isStale({ lastUpdatedTime: Date.now() }), true);
+    assert.strictEqual(RouteRefreshService.isStale({ fullRefreshMs: Date.now() }), false);
+    assert.strictEqual(RouteRefreshService.isStale({ fullRefreshMs: Date.now() - 8 * 86400000 }), true);
+    assert.strictEqual(RouteRefreshService.isStale(null), true);
+});
+test('bus: routeContent ignores timestamps and the Firestore encoding, and sees real changes', () => {
+    const built = { ...route7(), lastUpdatedTime: 1, fullRefreshMs: 1 };
+    const saved = { ...encodeRouteForFirestore(route7()), lastUpdatedTime: 99, fullRefreshMs: 50 };
+    assert.strictEqual(routeContent(saved), routeContent(built), 'same route, different stamps and shape');
+    const moved = route7();
+    moved.directions[1].destinations = [{ id: 'MARBLE', name: 'Marble Arch' }];
+    assert.notStrictEqual(routeContent(moved), routeContent(built));
+    // Key order in stationNames never counts as a change.
+    const reordered: any = route7();
+    reordered.stationNames = Object.fromEntries(Object.entries(reordered.stationNames).reverse());
+    assert.strictEqual(routeContent(reordered), routeContent(built));
+});
+test('bus: boardingIndex boards from where the bus leaves the group, never where it finishes', () => {
+    const g = new Set(['W', 'C']);
+    // 182 at Harrow Weald: ...X, stand W, stand C (end). Finishes here: not boardable.
+    assert.strictEqual(boardingIndex(['P', 'X', 'W', 'C'], g), -1);
+    // Outbound starts at C: boardable from C.
+    assert.strictEqual(boardingIndex(['C', 'Q', 'R'], g), 0);
+    // Two stands back to back, then away: start after the second.
+    assert.strictEqual(boardingIndex(['W', 'C', 'Q'], g), 1);
+    // H2: a loop that starts and ends here.
+    assert.strictEqual(boardingIndex(['W', 'Q', 'R', 'C'], g), 0);
+    assert.strictEqual(boardingIndex(['Q', 'R'], g), -1);
+    assert.strictEqual(boardingIndex(null, g), -1);
+});
+
+test('bus: a loop starting and ending at one place offers its direction (H2 at Golders Green)', () => {
+    const h2 = { id: 'th2', name: 'H2', modeName: 'bus',
+        directions: [{ direction: 'outbound', destinations: [{ id: 'GV', name: 'Golders Green' }] }],
+        sequences: { outbound: [['GW', 'A', 'B', 'GV']] }, sequenceVias: { outbound: [null] },
+        stationNames: { GW: 'Golders Green', A: 'A', B: 'B', GV: 'Golders Green' } };
+    const prev = DataCacheService.getAllStations;
+    (DataCacheService as any).getAllStations = () => [];
+    (DataCacheService as any).stationsInGroupOrig = DataCacheService.stationsInGroup;
+    (DataCacheService as any).stationsInGroup = () => [{ naptanId: 'GV' }, { naptanId: 'GW' }];
+    try {
+        const out = LineController.directionsFor(h2, 'th2', 'HUB', 'bus');
+        assert.strictEqual(out.length, 1);
+        assert.deepStrictEqual(out[0].destinations[0].upcomingStops.map((s: any) => s.id), ['A', 'B', 'GV']);
+    } finally {
+        (DataCacheService as any).getAllStations = prev;
+        (DataCacheService as any).stationsInGroup = (DataCacheService as any).stationsInGroupOrig;
+    }
+});
+
+test('bus: every place the stops reach gets a chip, even one TfL names by another stand (B11)', () => {
+    const b11 = { id: 'tb11', name: 'B11', modeName: 'bus',
+        directions: [{ direction: 'outbound', destinations: [{ id: 'YW', name: 'Yarnton Way' }, { id: 'SA_N', name: "St Andrew's Parish Church" }] }],
+        sequences: { outbound: [['BX', 'M', 'SA_E'], ['BX', 'M', 'YW']] }, sequenceVias: { outbound: [null, null] },
+        stationNames: { BX: 'Bexleyheath', M: 'Middle', SA_E: "St Andrew's Parish Church", YW: 'Yarnton Way' } };
+    const out = LineController.directionsFor(b11, 'tb11', 'BX', 'bus');
+    assert.deepStrictEqual(out[0].destinations.map((d: any) => d.id).sort(), ['SA_E', 'YW']);
+    assert.deepStrictEqual(out[0].upcomingStops.map((s: any) => s.id), ['M'], 'the trunk is what both share');
 });
 
 main();
