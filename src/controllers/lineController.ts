@@ -10,51 +10,8 @@ import { compassDirection } from '../services/directionSignService';
 import { LocalDbService } from '../services/localDbService';
 import { nowMs, toIso, toEpochMs } from '../utils/timestamps';
 import { encodeRouteForFirestore, decodeRouteFromFirestore } from '../utils/routeEncoding';
-import { viaKeyOf, viaLabelOf, canonicalToken } from '../utils/viaKey';
-
-/** Fetch ordered stop-ID sequences for each direction of a line from TfL. */
-async function fetchSequences(
-    lineId: string,
-    directions: { direction: string }[]
-): Promise<{
-    sequences: Record<string, string[][]>;
-    sequenceVias: Record<string, (string | null)[]>;
-    stationNames: Record<string, string>;
-}> {
-    const sequences: Record<string, string[][]> = {};
-    // Index-aligned with `sequences[direction]`: the "via" half of each ordered
-    // route's NAME ("Edgware ↔ Morden via Bank" → "Bank"), or null where TfL
-    // gives none. Kept because the naptan list alone cannot tell two branches to
-    // the same terminus apart — see utils/viaKey.ts for the whole argument.
-    const sequenceVias: Record<string, (string | null)[]> = {};
-    const stationNames: Record<string, string> = {};
-    for (const dir of directions) {
-        try {
-            const d = dir.direction.toLowerCase();
-            // Map circular/generic TfL directions to standard supported sequence parameters
-            const tflDir = (d === 'clockwise' || d === 'all') ? 'inbound' : (d === 'anticlockwise' ? 'outbound' : d);
-
-            const data = await TflApiClient.getLineRouteSequence(lineId, tflDir);
-            sequences[dir.direction] = (data.orderedLineRoutes || []).map((r: any) => r.naptanIds || []);
-            sequenceVias[dir.direction] = (data.orderedLineRoutes || []).map((r: any) => viaLabelOf(r.name));
-            // Populate names from stations array
-            (data.stations || []).forEach((s: any) => {
-                const id = s.stationId || s.id;
-                if (id && s.name) stationNames[id] = s.name;
-            });
-            // Also populate from stopPointSequences (more reliable ID↔name mapping)
-            (data.stopPointSequences || []).forEach((seq: any) => {
-                (seq.stopPoint || []).forEach((sp: any) => {
-                    const id = sp.id || sp.naptanId;
-                    if (id && sp.name && !stationNames[id]) stationNames[id] = sp.name;
-                });
-            });
-        } catch {
-            console.warn(`DATA: ⚠️ Could not fetch sequence for ${lineId}/${dir.direction}`);
-        }
-    }
-    return { sequences, sequenceVias, stationNames };
-}
+import { viaKeyOf, canonicalToken } from '../utils/viaKey';
+import { RouteRefreshService, buildRouteFromTfl, fetchSequences, boardingIndex, URGENT_MIN_AGE_MS } from '../services/routeRefreshService';
 
 /** One stop on a route sequence, carrying the naptan id alongside the display
  *  name. The id is what clients MATCH on (a prediction's destination naptan);
@@ -443,6 +400,22 @@ export class LineController {
                         if (modeData) Object.keys(modeData.lines).forEach(id => lineIdsAtStation.add(id));
                     });
 
+                    // Bus: only routes you can BOARD here. The stop data can
+                    // list a route that no longer calls (County Hall still had
+                    // the 68) or only sets down here (the end of the run), and
+                    // offering it led to a direction step with nothing in it.
+                    // Judged only on a route rebuilt from TfL recently enough to
+                    // trust; an older one stays listed (no worse than before)
+                    // and the route sweep catches it up.
+                    if (mode === 'bus' && lineIdsAtStation.size > 0) {
+                        const stopIds = new Set(siblings.map(s => s.naptanId).filter(Boolean));
+                        for (const id of [...lineIdsAtStation]) {
+                            const route = DataCacheService.getRoute(id);
+                            if (!route || RouteRefreshService.isStale(route)) continue;
+                            if (RouteRefreshService.boardableAt(route, stopIds) === false) lineIdsAtStation.delete(id);
+                        }
+                    }
+
                     if (lineIdsAtStation.size > 0) {
                         const allLines = DataCacheService.getLinesByMode(mode);
                         const filteredLines = allLines
@@ -453,6 +426,12 @@ export class LineController {
                             return res.json(filteredLines.sort((a, b) => a.label.localeCompare(b.label)));
                         }
                     }
+                    // A bus stop we know, with nothing to board: an empty list,
+                    // never the fall-through below, which lists every bus route
+                    // in London. Happens when every route here ends here or has
+                    // moved away (the Syncer removes those). Bus only: rail
+                    // stations can lack per-mode line data and rely on it.
+                    if (mode === 'bus') return res.json([]);
                 }
                 console.warn(`DATA: ⚠️ No cached lines found for station ${station} matching mode ${mode}.`);
             }
@@ -634,35 +613,8 @@ export class LineController {
             if (!routeData) {
                 console.log(`DATA: ⚪ Fetching route from TfL API for ${lineId}...`);
                 try {
-                    const raw = await TflApiClient.getLineRoute(lineId);
-                    const sectionsArray: any[] = Array.isArray(raw) ? raw : (raw?.routeSections || []);
-
-                    const dirMap: Record<string, { id: string; name: string }[]> = {};
-                    sectionsArray.forEach((section: any) => {
-                        const dir: string = (section.direction || 'outbound').toLowerCase();
-                        if (!dirMap[dir]) dirMap[dir] = [];
-                        if (section.destination && !dirMap[dir].find(d => d.id === section.destination)) {
-                            dirMap[dir].push({ id: section.destination, name: section.destinationName || section.destination });
-                        }
-                    });
-
-                    const directions = Object.entries(dirMap).map(([direction, destinations]) => ({ direction, destinations }));
-                    const { sequences, sequenceVias, stationNames } = await fetchSequences(lineId, directions);
-
-                    const lineInfo = DataCacheService.getLinesByMode(mode || '').find(l => l.id === lineId);
-                    const lineName = lineInfo?.name || (lineId.charAt(0).toUpperCase() + lineId.slice(1));
-                    const resolvedMode = mode || lineInfo?.modeName || '';
-
-                    routeData = {
-                        id: lineId,
-                        name: lineName,
-                        modeName: resolvedMode,
-                        directions,
-                        sequences,
-                        sequenceVias,
-                        stationNames,
-                        lastUpdatedTime: nowMs()
-                    };
+                    routeData = await buildRouteFromTfl(lineId, mode);
+                    if (!routeData) throw new Error('TfL returned no route sections');
 
                     // Warm THIS instance's memory immediately so concurrent
                     // requests don't re-hit TfL, then persist to the Firestore
@@ -717,257 +669,307 @@ export class LineController {
                 }
             }
 
-            // Resolve the station's individual stop IDs (grouped station → sibling naptanIds)
-            const stationIds = new Set<string>();
-            if (station) {
-                DataCacheService.stationsInGroup(station)
-                    .forEach((s: any) => { if (s.naptanId) stationIds.add(s.naptanId); });
-                // Include the caller's own id only if it names a real stop. It
-                // used to be added unconditionally as "the representative", and
-                // that is now wrong: the client sends a HUB, and a StopArea id
-                // in a set of fetchable stops would be looked up against mode
-                // metadata no station document has.
-                if (stationIds.size === 0) stationIds.add(station);
-            }
-
-            // Filter directions to those the station actually serves (mode metadata)
-            let stationDirections: Set<string> | null = null;
-            if (station && mode) {
-                const dirs = new Set<string>();
-                for (const sid of stationIds) {
-                    const stn = DataCacheService.getAllStations().find((s: any) => s.naptanId === sid);
-                    const lineData = (stn?.modes as any)?.[mode]?.lines?.[lineId];
-                    (lineData?.directions || []).forEach((d: string) => dirs.add(d.toLowerCase()));
+            // The direction cards for this stop. A bus route whose saved copy
+            // shows NOTHING here is rebuilt from TfL first (bounded wait), since
+            // an old copy is the usual reason; any other stale bus route is
+            // rebuilt in the background for next time. See RouteRefreshService.
+            let directions = LineController.directionsFor(routeData, lineId, station, mode);
+            if (RouteRefreshService.isBus(lineId, routeData, mode)) {
+                if (station && directions.length === 0 && RouteRefreshService.isStale(routeData, URGENT_MIN_AGE_MS)) {
+                    const fresh = await RouteRefreshService.refreshNow(lineId);
+                    if (fresh) directions = LineController.directionsFor(decodeRouteFromFirestore(fresh), lineId, station, mode);
+                } else {
+                    RouteRefreshService.refreshIfStale(lineId, routeData, mode);
                 }
-                if (dirs.size > 0) stationDirections = dirs;
             }
-
-            const sduiMappedDirections = (routeData.directions || [])
-                .filter((dir: any) => !stationDirections || stationDirections.has((dir.direction || '').toLowerCase()))
-                .map((dir: any) => {
-                    const branches: string[][] = routeData.sequences?.[dir.direction] || [];
-                    const names: Record<string, string> = routeData.stationNames || {};
-
-                    // Per-branch downstream RUNS from the user's station:
-                    // { terminusId, stops[] }. A junction (e.g. Earl's Court) yields
-                    // several runs — one per branch leaving the station.
-                    //
-                    // `stops` carries {id, name} pairs rather than names alone: a
-                    // client filtering "show me trains that call at X" has to match
-                    // the naptan id a prediction reports, and display names do not
-                    // survive that comparison (the route sequence says
-                    // "Hammersmith (Dist&Picc Line)" where a prediction says
-                    // "Hammersmith"). The name list is derived from these pairs so
-                    // the two arrays stay index-aligned.
-                    const vias: (string | null)[] = routeData.sequenceVias?.[dir.direction] || [];
-                    const runs: { terminusId: string; stops: RouteStop[]; via: string | null }[] = [];
-                    if (station && branches.length > 0) {
-                        branches.forEach((branch, bi) => {
-                            let idx = -1;
-                            for (const sid of stationIds) { idx = branch.indexOf(sid); if (idx >= 0) break; }
-                            if (idx >= 0 && idx < branch.length - 1) {
-                                runs.push({
-                                    terminusId: branch[branch.length - 1],
-                                    stops: stopsFor(branch.slice(idx + 1), names),
-                                    // Index-aligned with `branches` by construction in
-                                    // fetchSequences; `?? null` covers a route cached
-                                    // before the labels were collected.
-                                    via: vias[bi] ?? null,
-                                });
-                            }
-                        });
-                    }
-
-                    // Reachable destinations = downstream branch termini. With a
-                    // station filter and nothing reachable, this direction isn't
-                    // served from here → drop it entirely.
-                    let reachableDestinations = dir.destinations || [];
-                    if (station && branches.length > 0 && dir.destinations?.length > 0) {
-                        const reachableIds = new Set(runs.map(r => r.terminusId));
-                        if (reachableIds.size > 0) {
-                            reachableDestinations = dir.destinations.filter((d: any) => reachableIds.has(d.id));
-                        } else {
-                            return null;
-                        }
-                    }
-
-                    // Each destination chip carries ITS OWN branch stops in
-                    // `upcomingStations`, so the client can swap the timeline when
-                    // the chip is tapped. If several runs share a terminus, take
-                    // the longest (most informative).
-                    const destChips: DestinationChip[] = reachableDestinations.map((d: any) => {
-                        const matching = runs
-                            .filter(r => r.terminusId === d.id)
-                            .sort((a, b) => b.stops.length - a.stops.length);
-                        const stops: RouteStop[] = matching[0]?.stops || [];
-                        return {
-                            id: d.id,
-                            label: formatDestination(d.name),
-                            name: formatDestination(d.name),
-                            // Legacy shape — unchanged values, unchanged order.
-                            upcomingStations: stops.map(s => s.name),
-                            // ADDITIVE: same stops, same order, with naptan ids.
-                            // Index-aligned with `upcomingStations` by construction.
-                            // Existing clients parse with ignoreUnknownKeys and skip it.
-                            upcomingStops: stops,
-                        };
-                    });
-
-                    // SERVICE PATTERNS — every distinct run, none collapsed.
-                    //
-                    // `destChips` above deliberately keeps its old behaviour (one
-                    // per terminus, longest wins) so existing clients see a
-                    // byte-identical `destinations` array. This is the honest
-                    // list beside it: southbound from Camden Town it holds
-                    // Morden-via-Bank, Morden-via-Charing-Cross and Battersea
-                    // where the chips hold two, and the Central line keeps the
-                    // Woodford arm of the Hainault loop instead of deleting
-                    // Chigwell, Grange Hill and Roding Valley with it.
-                    //
-                    // De-duplicated on the RUN, not the terminus: several ordered
-                    // routes reach the same place the same way once you start
-                    // part-way along them (from Kennington, "Battersea ↔ Edgware"
-                    // and "Morden ↔ Edgware via Charing Cross" are the same
-                    // journey), and those are one pattern, not two.
-                    //
-                    // When duplicates disagree about the branch label, the LABELLED
-                    // one wins. TfL reaches the same run by several named routes and
-                    // only some of the names carry a "via": eastbound from Liverpool
-                    // Street, "Ealing Broadway ↔ Hainault" and "West Ruislip ↔
-                    // Hainault via Newbury Park" are the same journey, and taking the
-                    // first would throw the discriminator away. That is not cosmetic —
-                    // an unlabelled Newbury Park pattern lets a "Hainault via
-                    // Woodford" train match a filter on Gants Hill, which it never
-                    // calls at.
-                    const dedupedRuns = new Map<string, typeof runs[number]>();
-                    for (const run of runs) {
-                        const runKey = `${run.terminusId}|${run.stops.map(s => s.id).join('>')}`;
-                        const existing = dedupedRuns.get(runKey);
-                        if (!existing) dedupedRuns.set(runKey, run);
-                        else if (!existing.via && run.via) dedupedRuns.set(runKey, run);
-                    }
-
-                    const patterns: RoutePattern[] = [];
-                    const usedIds = new Set<string>();
-                    for (const run of dedupedRuns.values()) {
-                        const terminusName =
-                            reachableDestinations.find((d: any) => d.id === run.terminusId)?.name
-                            ?? run.stops[run.stops.length - 1]?.name
-                            ?? run.terminusId;
-                        const label = formatDestination(terminusName);
-
-                        // The branch label only applies if the branch is still
-                        // AHEAD of you. TfL names a whole end-to-end route, so a
-                        // run that starts north of the split inherits a "via"
-                        // describing track you have already passed: northbound
-                        // from Camden Town every pattern would read "Edgware via
-                        // Bank", which is meaningless there and would make the
-                        // filter reject perfectly good trains.
-                        //
-                        // Requiring the via to name a stop ON this run is exact,
-                        // and it validates itself — no table of which junction
-                        // belongs to which segment to keep in step with TfL.
-                        // canonicalToken directly: `run.via` is already the bare
-                        // token from the route name, so wrapping it back into
-                        // "via X" only to re-parse it was a round trip through a
-                        // regex for nothing.
-                        const rawViaKey = run.via ? canonicalToken(run.via) : null;
-                        const viaOnRun = rawViaKey !== null
-                            && run.stops.some(s => canonicalToken(s.name) === rawViaKey);
-                        const viaKey = viaOnRun ? rawViaKey : null;
-                        const via = viaOnRun ? run.via : null;
-
-                        // Stable and unique. Terminus alone identifies most
-                        // patterns; the branch separates the rest. The counter is
-                        // the last resort for the case TfL gives us nothing to
-                        // tell apart — four Metropolitan runs to Aldgate that
-                        // differ only in whether they call at Willesden Green.
-                        // They must still get distinct ids, or the client keys two
-                        // rows the same and silently drops one.
-                        let id = viaKey ? `${run.terminusId}:${viaKey}` : run.terminusId;
-                        if (usedIds.has(id)) {
-                            let n = 2;
-                            while (usedIds.has(`${id}#${n}`)) n++;
-                            id = `${id}#${n}`;
-                        }
-                        usedIds.add(id);
-
-                        patterns.push({
-                            id,
-                            terminusId: run.terminusId,
-                            terminusName: label,
-                            via,
-                            viaKey,
-                            label: via ? `${label} via ${via}` : label,
-                            stops: run.stops,
-                        });
-                    }
-
-                    // DEFAULT timeline = the common trunk shared by ALL reachable
-                    // branches. One branch → the whole branch; a hard junction →
-                    // empty (client prompts the user to tap a destination).
-                    // Computed from the {id, name} pairs, so the trunk is matched
-                    // on naptan id rather than on formatted display text.
-                    const branchStopLists = destChips
-                        .map(d => d.upcomingStops)
-                        .filter(s => s.length > 0);
-                    const commonStops = runs.length > 0 ? commonPrefix(branchStopLists) : [];
-                    const commonStations = commonStops.map(s => s.name);
-
-                    // 'towards' priority (unchanged): the stop's TfL Towards →
-                    // first common stop → first reachable terminus.
-                    let towardsLabel = '';
-                    if (stationIds.size > 0) {
-                        for (const sid of stationIds) {
-                            const stn = DataCacheService.getAllStations().find(s => s.naptanId === sid);
-                            if (stn && stn.towards) {
-                                const lineDetails = stn.modes?.[routeData.modeName]?.lines?.[lineId];
-                                const servesDir = lineDetails?.directions?.some((d: string) => d.toLowerCase() === dir.direction.toLowerCase());
-                                if (servesDir) { towardsLabel = stn.towards; break; }
-                            }
-                        }
-                    }
-                    if (!towardsLabel && commonStations.length > 0) towardsLabel = commonStations[0];
-                    if (!towardsLabel && reachableDestinations.length > 0) towardsLabel = formatDestination(reachableDestinations[0].name);
-
-                    // The station's own platform sign where TfL has shown us one, else the
-                    // per-line table. See DirectionSignService.
-                    const compassDir = compassDirection(lineId, dir.direction, routeData.modeName, stationIds);
-                    const label = towardsLabel
-                        ? (routeData.modeName === 'bus' ? `Towards ${towardsLabel}` : `${compassDir} towards ${towardsLabel}`)
-                        : compassDir;
-
-                    return {
-                        id: dir.direction,
-                        directionName: compassDir,
-                        towards: towardsLabel,
-                        label,
-                        secondaryLabel: commonStations.join(' · '),
-                        destinations: destChips,          // each chip has its own branch stops
-                        // ADDITIVE, and the one a branch-aware client should read.
-                        // `destinations` is kept exactly as it was so the Android
-                        // app — which renders chips from it and knows nothing about
-                        // patterns — is untouched by this change.
-                        patterns,
-                        upcomingStations: commonStations, // default timeline = shared trunk
-                        // ADDITIVE: the trunk with naptan ids, index-aligned with
-                        // `upcomingStations`.
-                        upcomingStops: commonStops,
-                        // The station this sequence is relative to. Every stop list
-                        // above starts at the stop AFTER this one, so a client
-                        // reading a cached payload can tell which origin it was
-                        // built for instead of inferring it from the request it no
-                        // longer has.
-                        originStationId: station || null,
-                    };
-                })
-                .filter((d: any): d is Exclude<any, null> => d !== null);
-
-            return res.json(sduiMappedDirections);
+            return res.json(directions);
         } catch (error) {
             console.error(`Error fetching line route for lineId ${req.params.lineId}:`, error);
             return res.status(500).json([{ id: "inbound", label: "Inbound" }, { id: "outbound", label: "Outbound" }]);
         }
+    }
+
+    /**
+     * The direction cards for one line at one stop: every direction you can
+     * board here, each with its destinations, stop lists and label. Pure:
+     * reads the route and the station cache, touches no I/O.
+     */
+    static directionsFor(routeData: any, lineId: string, station: string | undefined, mode: string | undefined): any[] {
+        const isBusRoute = (mode || routeData?.modeName) === 'bus';
+        // Resolve the station's individual stop IDs (grouped station → sibling naptanIds)
+        const stationIds = new Set<string>();
+        if (station) {
+            DataCacheService.stationsInGroup(station)
+                .forEach((s: any) => { if (s.naptanId) stationIds.add(s.naptanId); });
+            // Include the caller's own id only if it names a real stop. It
+            // used to be added unconditionally as "the representative", and
+            // that is now wrong: the client sends a HUB, and a StopArea id
+            // in a set of fetchable stops would be looked up against mode
+            // metadata no station document has.
+            if (stationIds.size === 0) stationIds.add(station);
+        }
+
+        // Filter directions to those the station actually serves (mode metadata)
+        let stationDirections: Set<string> | null = null;
+        if (station && mode) {
+            const dirs = new Set<string>();
+            for (const sid of stationIds) {
+                const stn = DataCacheService.getAllStations().find((s: any) => s.naptanId === sid);
+                const lineData = (stn?.modes as any)?.[mode]?.lines?.[lineId];
+                (lineData?.directions || []).forEach((d: string) => dirs.add(d.toLowerCase()));
+            }
+            if (dirs.size > 0) stationDirections = dirs;
+        }
+
+        const sduiMappedDirections = (routeData.directions || [])
+            .filter((dir: any) => !stationDirections || stationDirections.has((dir.direction || '').toLowerCase()))
+            .map((dir: any) => {
+                const branches: string[][] = routeData.sequences?.[dir.direction] || [];
+                const names: Record<string, string> = routeData.stationNames || {};
+
+                // Per-branch downstream RUNS from the user's station:
+                // { terminusId, stops[] }. A junction (e.g. Earl's Court) yields
+                // several runs — one per branch leaving the station.
+                //
+                // `stops` carries {id, name} pairs rather than names alone: a
+                // client filtering "show me trains that call at X" has to match
+                // the naptan id a prediction reports, and display names do not
+                // survive that comparison (the route sequence says
+                // "Hammersmith (Dist&Picc Line)" where a prediction says
+                // "Hammersmith"). The name list is derived from these pairs so
+                // the two arrays stay index-aligned.
+                const vias: (string | null)[] = routeData.sequenceVias?.[dir.direction] || [];
+                const runs: { terminusId: string; stops: RouteStop[]; via: string | null }[] = [];
+                if (station && branches.length > 0) {
+                    branches.forEach((branch, bi) => {
+                        // Where you board this branch from here: the first stop of
+                        // the group that has somewhere OUTSIDE the group after it,
+                        // past any group stops straight after it. It used to be
+                        // whichever group stop the Set yielded first, so a route
+                        // calling at two stands of one place could start from the
+                        // one where it finishes and lose the direction (the H2 at
+                        // Golders Green showed nothing). See boardingIndex.
+                        const idx = boardingIndex(branch, stationIds);
+                        if (idx >= 0) {
+                            runs.push({
+                                terminusId: branch[branch.length - 1],
+                                stops: stopsFor(branch.slice(idx + 1), names),
+                                // Index-aligned with `branches` by construction in
+                                // fetchSequences; `?? null` covers a route cached
+                                // before the labels were collected.
+                                via: vias[bi] ?? null,
+                            });
+                        }
+                    });
+                }
+
+                // Reachable destinations = downstream branch termini. With a
+                // station filter and nothing reachable, this direction isn't
+                // served from here → drop it entirely.
+                let reachableDestinations = dir.destinations || [];
+                if (station && branches.length > 0) {
+                    const reachableIds = new Set(runs.map(r => r.terminusId));
+                    if (dir.destinations?.length > 0) {
+                        if (reachableIds.size === 0) return null;
+                        reachableDestinations = dir.destinations.filter((d: any) => reachableIds.has(d.id));
+                    }
+                    // The stop lists reach somewhere the saved destinations don't
+                    // name: the destinations are older than the stop lists (route
+                    // 7 saved as ending at Oxford Circus, its stops ending at
+                    // Marble Arch). Filtering left nothing, and the card read a
+                    // bare "Towards" with no stops. The stop lists are the newer
+                    // truth, so name the destinations from where they end.
+                    const nameOf = (id: string) => names[id]
+                        ?? DataCacheService.getAllStations().find((s: any) => s.naptanId === id)?.commonName
+                        ?? id;
+                    if (reachableDestinations.length === 0 && reachableIds.size > 0) {
+                        reachableDestinations = [...reachableIds].map(id => ({ id, name: nameOf(id) }));
+                    } else if (isBusRoute) {
+                        // Bus: every place the stops reach gets a chip. TfL can name
+                        // a destination by one stand and end the stop list at another
+                        // (the B11's "St Andrew's Parish Church"), which dropped that
+                        // branch from the chips and left one chip's stops as the
+                        // default timeline. Rail keeps its audited chips.
+                        const named = new Set(reachableDestinations.map((d: any) => d.id));
+                        for (const id of reachableIds) {
+                            if (!named.has(id)) reachableDestinations = [...reachableDestinations, { id, name: nameOf(id) }];
+                        }
+                    }
+                }
+
+                // Each destination chip carries ITS OWN branch stops in
+                // `upcomingStations`, so the client can swap the timeline when
+                // the chip is tapped. If several runs share a terminus, take
+                // the longest (most informative).
+                const destChips: DestinationChip[] = reachableDestinations.map((d: any) => {
+                    const matching = runs
+                        .filter(r => r.terminusId === d.id)
+                        .sort((a, b) => b.stops.length - a.stops.length);
+                    const stops: RouteStop[] = matching[0]?.stops || [];
+                    return {
+                        id: d.id,
+                        label: formatDestination(d.name),
+                        name: formatDestination(d.name),
+                        // Legacy shape — unchanged values, unchanged order.
+                        upcomingStations: stops.map(s => s.name),
+                        // ADDITIVE: same stops, same order, with naptan ids.
+                        // Index-aligned with `upcomingStations` by construction.
+                        // Existing clients parse with ignoreUnknownKeys and skip it.
+                        upcomingStops: stops,
+                    };
+                });
+
+                // SERVICE PATTERNS — every distinct run, none collapsed.
+                //
+                // `destChips` above deliberately keeps its old behaviour (one
+                // per terminus, longest wins) so existing clients see a
+                // byte-identical `destinations` array. This is the honest
+                // list beside it: southbound from Camden Town it holds
+                // Morden-via-Bank, Morden-via-Charing-Cross and Battersea
+                // where the chips hold two, and the Central line keeps the
+                // Woodford arm of the Hainault loop instead of deleting
+                // Chigwell, Grange Hill and Roding Valley with it.
+                //
+                // De-duplicated on the RUN, not the terminus: several ordered
+                // routes reach the same place the same way once you start
+                // part-way along them (from Kennington, "Battersea ↔ Edgware"
+                // and "Morden ↔ Edgware via Charing Cross" are the same
+                // journey), and those are one pattern, not two.
+                //
+                // When duplicates disagree about the branch label, the LABELLED
+                // one wins. TfL reaches the same run by several named routes and
+                // only some of the names carry a "via": eastbound from Liverpool
+                // Street, "Ealing Broadway ↔ Hainault" and "West Ruislip ↔
+                // Hainault via Newbury Park" are the same journey, and taking the
+                // first would throw the discriminator away. That is not cosmetic —
+                // an unlabelled Newbury Park pattern lets a "Hainault via
+                // Woodford" train match a filter on Gants Hill, which it never
+                // calls at.
+                const dedupedRuns = new Map<string, typeof runs[number]>();
+                for (const run of runs) {
+                    const runKey = `${run.terminusId}|${run.stops.map(s => s.id).join('>')}`;
+                    const existing = dedupedRuns.get(runKey);
+                    if (!existing) dedupedRuns.set(runKey, run);
+                    else if (!existing.via && run.via) dedupedRuns.set(runKey, run);
+                }
+
+                const patterns: RoutePattern[] = [];
+                const usedIds = new Set<string>();
+                for (const run of dedupedRuns.values()) {
+                    const terminusName =
+                        reachableDestinations.find((d: any) => d.id === run.terminusId)?.name
+                        ?? run.stops[run.stops.length - 1]?.name
+                        ?? run.terminusId;
+                    const label = formatDestination(terminusName);
+
+                    // The branch label only applies if the branch is still
+                    // AHEAD of you. TfL names a whole end-to-end route, so a
+                    // run that starts north of the split inherits a "via"
+                    // describing track you have already passed: northbound
+                    // from Camden Town every pattern would read "Edgware via
+                    // Bank", which is meaningless there and would make the
+                    // filter reject perfectly good trains.
+                    //
+                    // Requiring the via to name a stop ON this run is exact,
+                    // and it validates itself — no table of which junction
+                    // belongs to which segment to keep in step with TfL.
+                    // canonicalToken directly: `run.via` is already the bare
+                    // token from the route name, so wrapping it back into
+                    // "via X" only to re-parse it was a round trip through a
+                    // regex for nothing.
+                    const rawViaKey = run.via ? canonicalToken(run.via) : null;
+                    const viaOnRun = rawViaKey !== null
+                        && run.stops.some(s => canonicalToken(s.name) === rawViaKey);
+                    const viaKey = viaOnRun ? rawViaKey : null;
+                    const via = viaOnRun ? run.via : null;
+
+                    // Stable and unique. Terminus alone identifies most
+                    // patterns; the branch separates the rest. The counter is
+                    // the last resort for the case TfL gives us nothing to
+                    // tell apart — four Metropolitan runs to Aldgate that
+                    // differ only in whether they call at Willesden Green.
+                    // They must still get distinct ids, or the client keys two
+                    // rows the same and silently drops one.
+                    let id = viaKey ? `${run.terminusId}:${viaKey}` : run.terminusId;
+                    if (usedIds.has(id)) {
+                        let n = 2;
+                        while (usedIds.has(`${id}#${n}`)) n++;
+                        id = `${id}#${n}`;
+                    }
+                    usedIds.add(id);
+
+                    patterns.push({
+                        id,
+                        terminusId: run.terminusId,
+                        terminusName: label,
+                        via,
+                        viaKey,
+                        label: via ? `${label} via ${via}` : label,
+                        stops: run.stops,
+                    });
+                }
+
+                // DEFAULT timeline = the common trunk shared by ALL reachable
+                // branches. One branch → the whole branch; a hard junction →
+                // empty (client prompts the user to tap a destination).
+                // Computed from the {id, name} pairs, so the trunk is matched
+                // on naptan id rather than on formatted display text.
+                const branchStopLists = destChips
+                    .map(d => d.upcomingStops)
+                    .filter(s => s.length > 0);
+                const commonStops = runs.length > 0 ? commonPrefix(branchStopLists) : [];
+                const commonStations = commonStops.map(s => s.name);
+
+                // 'towards' priority (unchanged): the stop's TfL Towards →
+                // first common stop → first reachable terminus.
+                let towardsLabel = '';
+                if (stationIds.size > 0) {
+                    for (const sid of stationIds) {
+                        const stn = DataCacheService.getAllStations().find(s => s.naptanId === sid);
+                        if (stn && stn.towards) {
+                            const lineDetails = stn.modes?.[routeData.modeName]?.lines?.[lineId];
+                            const servesDir = lineDetails?.directions?.some((d: string) => d.toLowerCase() === dir.direction.toLowerCase());
+                            if (servesDir) { towardsLabel = stn.towards; break; }
+                        }
+                    }
+                }
+                if (!towardsLabel && commonStations.length > 0) towardsLabel = commonStations[0];
+                if (!towardsLabel && reachableDestinations.length > 0) towardsLabel = formatDestination(reachableDestinations[0].name);
+
+                // The station's own platform sign where TfL has shown us one, else the
+                // per-line table. See DirectionSignService.
+                const compassDir = compassDirection(lineId, dir.direction, routeData.modeName, stationIds);
+                const label = towardsLabel
+                    ? (routeData.modeName === 'bus' ? `Towards ${towardsLabel}` : `${compassDir} towards ${towardsLabel}`)
+                    : compassDir;
+
+                return {
+                    id: dir.direction,
+                    directionName: compassDir,
+                    towards: towardsLabel,
+                    label,
+                    secondaryLabel: commonStations.join(' · '),
+                    destinations: destChips,          // each chip has its own branch stops
+                    // ADDITIVE, and the one a branch-aware client should read.
+                    // `destinations` is kept exactly as it was so the Android
+                    // app — which renders chips from it and knows nothing about
+                    // patterns — is untouched by this change.
+                    patterns,
+                    upcomingStations: commonStations, // default timeline = shared trunk
+                    // ADDITIVE: the trunk with naptan ids, index-aligned with
+                    // `upcomingStations`.
+                    upcomingStops: commonStops,
+                    // The station this sequence is relative to. Every stop list
+                    // above starts at the stop AFTER this one, so a client
+                    // reading a cached payload can tell which origin it was
+                    // built for instead of inferring it from the request it no
+                    // longer has.
+                    originStationId: station || null,
+                };
+            })
+            .filter((d: any): d is Exclude<any, null> => d !== null);
+
+        return sduiMappedDirections;
     }
 
     /**
