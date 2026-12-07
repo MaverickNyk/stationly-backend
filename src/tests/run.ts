@@ -1308,8 +1308,8 @@ test('support reach: the on-open ask is served to Android only by default, never
         assert.strictEqual(SupportMoneyConfigService.homeConfigKeys('ios')['home.promo.support_money.ask_on_open'], 'false');
         assert.strictEqual(SupportMoneyConfigService.homeConfigKeys('unknown')['home.promo.support_money.ask_on_open'], 'false');
         assert.strictEqual(SupportMoneyConfigService.homeConfigKeys(undefined)['home.promo.support_money.ask_on_open'], 'false');
-        assert.strictEqual(SupportMoneyConfigService.homeConfigKeys('android')['home.promo.support_money.ask_min_days'], '7');
-        assert.strictEqual(SupportMoneyConfigService.homeConfigKeys('android')['home.promo.support_money.ask_every_days'], '14');
+        assert.strictEqual(SupportMoneyConfigService.homeConfigKeys('android')['home.promo.support_money.ask_min_days'], '2');
+        assert.strictEqual(SupportMoneyConfigService.homeConfigKeys('android')['home.promo.support_money.ask_every_days'], '2');
     });
     await withEnvVars({ SUPPORT_MONEY_ASK_ON_OPEN_PLATFORMS: 'none' }, () => {
         assert.strictEqual(SupportMoneyConfigService.homeConfigKeys('android')['home.promo.support_money.ask_on_open'], 'false');
