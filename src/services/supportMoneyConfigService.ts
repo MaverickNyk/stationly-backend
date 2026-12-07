@@ -706,8 +706,8 @@ export class SupportMoneyConfigService {
             // 2.0 first. A future iOS build gets it only when its platform is
             // added to SUPPORT_MONEY_ASK_ON_OPEN_PLATFORMS.
             'home.promo.support_money.ask_on_open': String(askOnOpen(p)),
-            'home.promo.support_money.ask_min_days': String(envInt('SUPPORT_MONEY_ASK_MIN_DAYS', 7)),
-            'home.promo.support_money.ask_every_days': String(envInt('SUPPORT_MONEY_ASK_EVERY_DAYS', 14)),
+            'home.promo.support_money.ask_min_days': String(envInt('SUPPORT_MONEY_ASK_MIN_DAYS', 2)),
+            'home.promo.support_money.ask_every_days': String(envInt('SUPPORT_MONEY_ASK_EVERY_DAYS', 2)),
             ...this.progressKeys(),
             'home.promo.support_money.title': 'Keep Stationly free',
             'home.promo.support_money.text':
