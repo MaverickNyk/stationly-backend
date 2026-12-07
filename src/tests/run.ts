@@ -5549,6 +5549,17 @@ test('flags: an app sees only its own targets, as strings, and never a server fl
     });
 });
 
+test('flags: the screensaver designer is served to Android only, off until turned on', async () => {
+    const { FeatureFlagService: F } = await flagModule();
+    F.adoptLive({});
+    assert.strictEqual(F.homeConfigKeys('android', {})['flag.dream.designer'], 'false');
+    assert.strictEqual(F.homeConfigKeys('android', { FLAG_DREAM_DESIGNER: 'true' })['flag.dream.designer'], 'true');
+    // Never reaches the iOS app, even turned on.
+    assert.strictEqual(F.homeConfigKeys('ios', {})['flag.dream.designer'], 'false');
+    assert.strictEqual(F.homeConfigKeys('ios', { FLAG_DREAM_DESIGNER: 'true' })['flag.dream.designer'], 'false');
+    assert.strictEqual(F.isOn('dream.designer', 'server', { FLAG_DREAM_DESIGNER: 'true' }), false);
+});
+
 test('flags: an edit is refused whole, naming every problem', () => withFlags([{ key: 'x.srv', about: 'a', targets: ['server'] }], F => {
     const errs = F.editErrors({ by: 't', reason: ' ', set: {
         nope: true, 'x.srv': { ios: true }, 'x.nope': 'true', 'stationStatus.show': { android: 'x' },

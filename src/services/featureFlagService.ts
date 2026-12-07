@@ -38,6 +38,13 @@ export const FEATURE_FLAGS: FeatureFlag[] = [
         about: 'The app shows station closures on its boards. It receives them either way.',
         targets: ['android'],
     },
+    {
+        key: 'dream.designer',
+        about: 'The screensaver designer: more layouts, several stations at once, dimming at night. Off: the two classic layouts.',
+        // Android only until it has been tested on an iPhone: turning it on
+        // (env or live) must not reach the iOS app (owner, 2026-12-07).
+        targets: ['android'],
+    },
 ];
 
 export type FlagSource = 'live' | 'env' | 'default';
