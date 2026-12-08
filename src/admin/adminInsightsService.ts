@@ -198,6 +198,9 @@ const BREAKDOWN: Record<string, string> = {
     'support.purchase': 'result',
     'support.verified': 'outcome',
     'whats_new.dismissed': 'via',
+    // The store rating ask (app ReviewPrompter). Asks, not ratings: the store
+    // never says whether its card showed.
+    'review.requested': 'trigger',
     'notification.posted': 'type',
     'notification.opened': 'type',
     'notification.suppressed': 'reason',
