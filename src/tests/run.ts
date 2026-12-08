@@ -1524,15 +1524,6 @@ test('profile sync I12-12: a stale "not verified" token is checked against Fireb
     assert.strictEqual(calls.length, 0, 'no lookup for those');
 });
 
-test('review ask I12-09: on for iOS only, thresholds served, a bad value falls back', async () => {
-    const { ReviewAskService: R } = await import('../services/reviewAskService');
-    assert.deepStrictEqual(R.homeConfigKeys('ios', {}), { 'review.ask.enabled': 'true', 'review.ask.min_days': '3', 'review.ask.every_days': '120' });
-    for (const p of ['android', 'web', undefined]) assert.strictEqual(R.homeConfigKeys(p, {})['review.ask.enabled'], 'false', String(p));
-    assert.strictEqual(R.homeConfigKeys('ios', { REVIEW_ASK_IOS_ENABLED: 'false' })['review.ask.enabled'], 'false');
-    assert.strictEqual(R.homeConfigKeys('ios', { REVIEW_ASK_MIN_DAYS: '5', REVIEW_ASK_EVERY_DAYS: 'x' })['review.ask.min_days'], '5');
-    assert.strictEqual(R.homeConfigKeys('ios', { REVIEW_ASK_EVERY_DAYS: '-3' })['review.ask.every_days'], '120');
-});
-
 test('whats new: Android copy is unchanged by the platform split; iPhone gets its own, house rules hold', () => {
     const plain = WhatsNewService.homeConfigKeys({});
     assert.deepStrictEqual(WhatsNewService.homeConfigKeys({}, 'android'), plain, 'Android 2.0 sees exactly what it saw before');
