@@ -22,7 +22,7 @@
 
 /** App defaults, mirrored so the served values match them unless env moves them. */
 const DEFAULTS = {
-    platforms: 'android',
+    platforms: 'android,ios',
     minDays: 4,
     minBoards: 1,
     everyDays: 60,
