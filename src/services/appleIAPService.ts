@@ -300,6 +300,7 @@ export class AppleIAPService {
             currency,
             nowMs: purchaseDateMs,
             payment: entry({ uid, linked: true }),
+            refuseIfClaimedByOther: true,
         });
 
         if (outcome.reason === 'claimed_by_other') {

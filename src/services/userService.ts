@@ -1709,10 +1709,18 @@ export class UserService {
          * transaction (see entryToWrite): with a new payment, and on a
          * duplicate whose entry is missing (a payment from before the ledger).
          * Its `kind` decides whether the payment counts in the monthly total.
-         * Every rail sends one; if it is already booked to a different
-         * account, nothing is credited (`claimed_by_other`).
+         * Every rail sends one.
          */
         payment?: SupportPayment;
+        /**
+         * Refuse (`claimed_by_other`) when the ledger already books this
+         * payment to a different account. Apple only (I12-02: a signed payload
+         * can be replayed by another signed-in account). Google Play and
+         * Stripe keep their behaviour from before: a Play purchase refused
+         * here would stay unconsumed and be refunded by Google, and the
+         * webhook would still send the receipt (PR #198 review, 2026-12-08).
+         */
+        refuseIfClaimedByOther?: boolean;
     }): Promise<RecordSupportMoneyResult> {
         AdminMirror.markDirty(input.uid);
         const { uid, txnId, amountMinor, currency } = input;
@@ -1734,7 +1742,7 @@ export class UserService {
                 return { recorded: false as const, reason: 'missing_account' as const, count: 0 };
             }
 
-            if (claimedByOther(storedEntry, uid)) {
+            if (input.refuseIfClaimedByOther === true && claimedByOther(storedEntry, uid)) {
                 // The ledger books this payment to another account already. Credit
                 // nobody twice; the ledger entry is left as it is.
                 console.error(`SUPPORT_MONEY: ❌ recordSupportMoney — ${txnId} already belongs to another account; not credited to ${uid}`);

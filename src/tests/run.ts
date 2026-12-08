@@ -1537,8 +1537,11 @@ test('whats new: Android copy is unchanged by the platform split; iPhone gets it
     for (const v of Object.values(ios)) {
         assert.ok(!/[\u2013\u2014]/.test(v) && !/donat|coffee/i.test(v), `house rules: ${v}`);
     }
+    assert.strictEqual(ios['whats_new.v2.show'], 'false', 'off unless switched on (owner, 2026-12-08)');
+    assert.strictEqual(WhatsNewService.homeConfigKeys({ WHATS_NEW_IOS_ENABLED: 'true' }, 'ios')['whats_new.v2.show'], 'true');
     assert.strictEqual(WhatsNewService.homeConfigKeys({ WHATS_NEW_IOS_ENABLED: 'false' }, 'ios')['whats_new.v2.show'], 'false');
     assert.strictEqual(WhatsNewService.homeConfigKeys({ WHATS_NEW_IOS_ENABLED: 'false' }, 'android')['whats_new.v2.show'], 'true', 'the iOS switch never touches Android');
+    assert.strictEqual(WhatsNewService.homeConfigKeys({}, 'android')['whats_new.v2.show'], 'true', 'Android keeps its screen');
 });
 
 test("support reach: What's new follows the voice rules and parses", () => {
@@ -2873,7 +2876,7 @@ test('apple iap I12-02: a transaction already booked to another account is not c
     }));
 });
 
-test('recordSupportMoney: a payment booked to account A is never credited to account B (any rail)', async () => {
+test('recordSupportMoney: an Apple payment booked to account A is never credited to account B; other rails keep their old behaviour', async () => {
     const { claimedByOther } = await import('../services/supportPayments');
     const booked = entry({ txnId: 'apple_42', rail: 'apple', uid: 'uid_a' });
     assert.strictEqual(claimedByOther(undefined, 'uid_b'), false);
@@ -2882,22 +2885,61 @@ test('recordSupportMoney: a payment booked to account A is never credited to acc
     assert.strictEqual(claimedByOther({ ...booked, kind: 'unknown' } as any, 'uid_b'), false, 'a placeholder names no owner');
     assert.strictEqual(claimedByOther({ ...booked, uid: null, linkedToAccount: false } as any, 'uid_b'), false, 'booked unlinked: the first real account may take it');
     await withFakeTx({ 'users/uid_b': { supportMoney: [] }, [`${PAYMENTS_COLLECTION}/apple_42`]: booked }, async writes => {
-        const r = await UserService.recordSupportMoney({ uid: 'uid_b', txnId: 'apple_42', amountMinor: 800, nowMs: PAID_AT, payment: entry({ txnId: 'apple_42', rail: 'apple', uid: 'uid_b' }) });
+        const r = await UserService.recordSupportMoney({ uid: 'uid_b', txnId: 'apple_42', amountMinor: 800, nowMs: PAID_AT, payment: entry({ txnId: 'apple_42', rail: 'apple', uid: 'uid_b' }), refuseIfClaimedByOther: true });
         assert.strictEqual(r.recorded, false);
         assert.strictEqual(r.reason, 'claimed_by_other');
         assert.strictEqual(writes.length, 0, 'neither the account nor the ledger is touched');
     });
+    // Google / Stripe do not ask for it (PR #198 review): a Play purchase
+    // refused here would stay unconsumed and Google would refund it.
+    const play = entry({ txnId: 'google_GPA.1', rail: 'google', uid: 'uid_a' });
+    await withFakeTx({ 'users/uid_b': { supportMoney: [] }, [`${PAYMENTS_COLLECTION}/google_GPA.1`]: play }, async () => {
+        const r = await UserService.recordSupportMoney({ uid: 'uid_b', txnId: 'google_GPA.1', amountMinor: 800, nowMs: PAID_AT, payment: entry({ txnId: 'google_GPA.1', rail: 'google', uid: 'uid_b' }) });
+        assert.notStrictEqual(r.reason, 'claimed_by_other', 'not refused on the Play rail');
+    });
 });
 
-test('verify-iap route I12-02: needs the user token and a rate limit, like verify-play', async () => {
+test('Apple is the only rail that asks recordSupportMoney to refuse a payment claimed by another account', () => {
+    const src = (p: string) => require('fs').readFileSync(require('path').join(__dirname, '..', p), 'utf8');
+    assert.ok(src('services/appleIAPService.ts').includes('refuseIfClaimedByOther: true'));
+    assert.ok(!src('services/googlePlayIAPService.ts').includes('refuseIfClaimedByOther'));
+    assert.ok(!src('services/supportMoneyService.ts').includes('refuseIfClaimedByOther'));
+});
+
+test('verify-iap route I12-02: needs the user token and its own rate limit (not the /user one), refusals logged first', async () => {
     const router = (await import('../routes/apiRoutes')).default as any;
     const { AuthMiddleware } = await import('../middleware/authMiddleware');
     const { RateLimitMiddleware } = await import('../middleware/rateLimitMiddleware');
     const layer = router.stack.find((l: any) => l.route?.path === '/support-money/verify-iap');
     assert.ok(layer, 'route exists');
     const handles = layer.route.stack.map((s: any) => s.handle);
-    assert.strictEqual(handles[0], AuthMiddleware.validateUserToken, 'token checked first');
-    assert.ok(handles.includes(RateLimitMiddleware.strict), 'rate limited');
+    const { SupportMoneyController } = await import('../controllers/supportMoneyController');
+    assert.strictEqual(handles[0], SupportMoneyController.logRefusedIap, 'a 401/429 is logged with the transaction id');
+    assert.strictEqual(handles[1], AuthMiddleware.validateUserToken, 'token checked before anything is read');
+    assert.ok(handles.includes(RateLimitMiddleware.payments), 'rate limited');
+    assert.ok(!handles.includes(RateLimitMiddleware.strict), 'not on the /user budget: a 1.1 purchase refused there is lost');
+});
+
+test('verify-iap refusal log: a 401 names the Apple transaction, a 200 logs nothing', async () => {
+    const { SupportMoneyController } = await import('../controllers/supportMoneyController');
+    const jws = (o: any) => `h.${Buffer.from(JSON.stringify(o)).toString('base64url')}.s`;
+    const run = (status: number) => {
+        const handlers: Function[] = [];
+        const res: any = { statusCode: status, on: (_: string, f: Function) => handlers.push(f) };
+        let nexted = false;
+        SupportMoneyController.logRefusedIap({ body: { uid: 'u1', signedPayload: jws({ transactionId: '380002674219638', environment: 'Production' }) } } as any, res, () => { nexted = true; });
+        const lines: string[] = [];
+        const saved = console.error;
+        console.error = (m: string) => lines.push(m);
+        try { handlers.forEach(h => h()); } finally { console.error = saved; }
+        return { nexted, lines };
+    };
+    const refused = run(401);
+    assert.ok(refused.nexted);
+    assert.strictEqual(refused.lines.length, 1);
+    assert.ok(refused.lines[0].includes('380002674219638') && refused.lines[0].includes('Production'));
+    assert.strictEqual(run(200).lines.length, 0);
+    assert.strictEqual(run(400).lines.length, 0, 'a refusal after the check is logged by the service');
 });
 
 test('verify-iap controller I12-02: credits the token\'s account, ignores a body uid, maps refusals to 400/503 with final', async () => {
@@ -5844,6 +5886,16 @@ test('station status I12-13: a change is streamed to the stop\'s watchers (the i
 
         await S.ingest(x.post({ at: x.now + 200_000, known: false, notices: [], statuses: [] }), x.now + 200_000);
         assert.strictEqual(frames().length, 2, 'an answer the Syncer is not sure of is never streamed');
+
+        // The Syncer restamps `at` / `expiresAt` on every poll (PR #198 review).
+        const restamped = (t: number) => x.post({ at: t, notices: [x.notice('closed', '940GZZLUASL', { at: t, expiresAt: t + 8e6 })] });
+        const t0 = x.now + 300_000;
+        await S.ingest(restamped(t0), t0);
+        assert.strictEqual(frames().length, 3, 'closed again: streamed');
+        await S.ingest(restamped(t0 + 90_000), t0 + 90_000);
+        assert.strictEqual(frames().length, 3, 'a restamped but unchanged notice is not streamed');
+        await S.ingest(restamped(t0 + 61 * 60_000), t0 + 61 * 60_000);
+        assert.strictEqual(frames().length, 4, 'but it is again after an hour, so an open board\'s copy never expires');
     } finally {
         StationStreamHub.unregister(watcher);
         StationStreamHub.unregister(elsewhere);

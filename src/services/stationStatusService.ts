@@ -76,11 +76,25 @@ export class StationStatusService {
         return true;
     }
 
-    /** What a board would be told about [id] now, as a comparable string. */
+    /**
+     * What a board would be told about [id] now, as a comparable string.
+     * Without `at` / `expiresAt`: the Syncer restamps them on every poll, so
+     * keeping them made every poll look like a change (PR #198 review).
+     */
     private static fingerprint(group: Group, id: string, now: number): string {
         if (!this.states[group].known || !this.fresh(group, now)) return 'unknown';
-        return JSON.stringify(this.current(group, now).filter(n => n.id === id));
+        return JSON.stringify(this.current(group, now).filter(n => n.id === id)
+            .map(({ at, expiresAt, ...rest }) => rest));
     }
+
+    /**
+     * When each stop was last streamed (this worker). An unchanged notice is
+     * streamed again after this long, as the Syncer re-sends it to phones
+     * (`StationNotice.RESEND_MS`), so an open board's copy never reaches its
+     * `expiresAt` (2 h 15 min) while the closure lasts.
+     */
+    private static readonly RESTREAM_MS = 60 * 60_000;
+    private static lastStreamed = new Map<string, number>();
 
     /**
      * Stream every watched stop whose answer changed (I12-13): the live path for
@@ -92,7 +106,9 @@ export class StationStatusService {
         try {
             if (!this.states[group].known || !this.fresh(group, now)) return;
             for (const [id, before] of said) {
-                if (this.fingerprint(group, id, now) === before) continue;
+                const unchanged = this.fingerprint(group, id, now) === before;
+                if (unchanged && now - (this.lastStreamed.get(id) ?? 0) < this.RESTREAM_MS) continue;
+                this.lastStreamed.set(id, now);
                 StationStreamHub.sendStationStatus(id, {
                     known: { [id]: this.states[group].at },
                     notices: this.current(group, now).filter(n => n.id === id),
@@ -220,5 +236,6 @@ export class StationStatusService {
         this.states = { rail: empty(), bus: empty() };
         this.lookedAt = { rail: 0, bus: 0 };
         this.purgedAt = 0;
+        this.lastStreamed = new Map();
     }
 }

@@ -69,6 +69,25 @@ export class RateLimitMiddleware {
     /**
      * Strict limiter: Protects sensitive user sync endpoints.
      */
+    /**
+     * The App Store payment check, on its own counter (PR #198 review).
+     *
+     * It must not share `strict`'s budget with `/user/*`: iOS 1.1 finishes a
+     * purchase with Apple BEFORE this call and never retries, so a 429 here
+     * would lose a payment for good. A purchase is a handful of calls; 1.2
+     * also resends unfinished ones at launch and sign-in. Generous, per
+     * account, still a ceiling on a script replaying payloads.
+     */
+    static payments = rateLimit({
+        windowMs: 15 * 60 * 1000,
+        max: 120,
+        keyGenerator: keyByUidOrIp,
+        validate,
+        message: { error: "Rate Limit Exceeded", message: "Too many payment checks. Please try again later." },
+        standardHeaders: true,
+        legacyHeaders: false,
+    });
+
     static strict = rateLimit({
         windowMs: 15 * 60 * 1000,
         // Per-UID now (not the shared key), so this can be generous without one

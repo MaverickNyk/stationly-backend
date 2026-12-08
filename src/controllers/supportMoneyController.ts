@@ -1,4 +1,4 @@
-import { Request, Response } from 'express';
+import { NextFunction, Request, Response } from 'express';
 import { SupportMoneyConfigService } from '../services/supportMoneyConfigService';
 import { parseClientIdentity } from '../services/appReleaseService';
 
@@ -62,6 +62,31 @@ export class SupportMoneyController {
      *   transaction and sends it again later.
      * - 503 `{ reason }`: we could not check it right now; send it again later.
      */
+    /**
+     * Log an App Store payment check that is refused before it is read: no or
+     * expired sign-in token (401), or the rate limit (429). iOS 1.1 has
+     * already finished the purchase with Apple and never sends it again, so
+     * this line is the only trace of a payment to credit by hand. The ids are
+     * read from the payload WITHOUT checking it, only to find the purchase in
+     * App Store Connect; nothing here credits anything. No email, no token.
+     */
+    static logRefusedIap(req: Request, res: Response, next: NextFunction): void {
+        res.on('finish', () => {
+            if (res.statusCode !== 401 && res.statusCode !== 429) return;
+            let txn = 'unknown';
+            let env = 'unknown';
+            try {
+                const part = String(req.body?.signedPayload ?? '').split('.')[1] ?? '';
+                const claimed = JSON.parse(Buffer.from(part.replace(/-/g, '+').replace(/_/g, '/'), 'base64').toString('utf8'));
+                txn = String(claimed?.transactionId ?? 'unknown');
+                env = String(claimed?.environment ?? 'unknown');
+            } catch { /* not a JWS: logged as unknown */ }
+            const bodyUid = typeof req.body?.uid === 'string' ? req.body.uid : 'none';
+            console.error(`APPLE_IAP: ❌ REFUSED BEFORE CHECK (${res.statusCode}) transaction ${txn} (${env}), body uid ${bodyUid}: a 1.1 purchase here is not retried; credit by hand if Apple confirms it`);
+        });
+        next();
+    }
+
     static async verifyIAP(req: Request, res: Response): Promise<void> {
         const uid = (req as any).user?.uid;
         if (!uid || typeof uid !== 'string') {

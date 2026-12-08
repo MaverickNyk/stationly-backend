@@ -59,7 +59,10 @@ router.get('/sdui/app/support-money-config', SupportMoneyController.getConfig);
 // Verify a StoreKit 2 purchase from iOS. Needs the user's Firebase bearer, as
 // verify-play does: the account credited is the one the token proves, never one
 // named in the body (I12-02). iOS 1.1 already sends the bearer.
-router.post('/support-money/verify-iap', AuthMiddleware.validateUserToken, RateLimitMiddleware.strict, SupportMoneyController.verifyIAP);
+// `logRefusedIap` first: iOS 1.1 finishes the purchase before this call and
+// never retries, so a refusal there (no token, rate limit) is logged with the
+// Apple transaction id for a manual credit (PR #198 review).
+router.post('/support-money/verify-iap', SupportMoneyController.logRefusedIap, AuthMiddleware.validateUserToken, RateLimitMiddleware.payments, SupportMoneyController.verifyIAP);
 // Verify a Google Play purchase from Android. Needs the user's Firebase bearer:
 // the account credited is the one the token proves, never one named in the body.
 router.post('/support-money/verify-play', AuthMiddleware.validateUserToken, RateLimitMiddleware.strict, SupportMoneyController.verifyPlay);

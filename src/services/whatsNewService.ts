@@ -61,12 +61,14 @@ export class WhatsNewService {
     /**
      * The iPhone's What's new for 1.2 (updating from 1.0/1.1). Only what is
      * really new on an iPhone; everything 1.1 already had is left out.
-     * Switch: WHATS_NEW_IOS_ENABLED=false hides it. Draft copy (2026-11-30),
+     * Switch: shown only with WHATS_NEW_IOS_ENABLED=true; unset or anything
+     * else hides it. Off (owner, 2026-12-08): 1.2 is too small an update for
+     * the screen; turn it on for a bigger iPhone release. Draft copy (2026-11-30),
      * for the owner to read before release; it is served, so it can change
      * without one.
      */
     private static iosKeys(env: NodeJS.ProcessEnv): Record<string, string> {
-        const show = (env.WHATS_NEW_IOS_ENABLED ?? '').trim().toLowerCase() !== 'false';
+        const show = (env.WHATS_NEW_IOS_ENABLED ?? '').trim().toLowerCase() === 'true';
         return {
             'whats_new.v2.show': String(show),
             'whats_new.v2.title': "What's new in Stationly",
