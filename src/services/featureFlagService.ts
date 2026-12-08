@@ -44,9 +44,9 @@ export const FEATURE_FLAGS: FeatureFlag[] = [
     {
         key: 'dream.designer',
         about: 'The screensaver designer: more layouts, several stations at once, dimming at night. Off: the two classic layouts.',
-        // Android only until it has been tested on an iPhone: turning it on
-        // (env or live) must not reach the iOS app (owner, 2026-12-07).
-        targets: ['android'],
+        // iOS from 1.2 (owner, 2026-12-08). iOS 1.1 has no designer code and
+        // ignores the key. Off on both until turned on.
+        targets: ['android', 'ios'],
     },
 ];
 

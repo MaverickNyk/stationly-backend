@@ -1296,7 +1296,7 @@ async function withEnvVars(vars: Record<string, string | undefined>, body: () =>
     }
 }
 
-test('review ask: served on for Android only by default, explicit off for everyone else', () => {
+test('review ask: served on for Android and iOS by default, explicit off for everyone else', () => {
     const k = ReviewAskService.homeConfigKeys('android', {});
     assert.deepStrictEqual(k, {
         'home.promo.review.show': 'true',
@@ -1304,8 +1304,9 @@ test('review ask: served on for Android only by default, explicit off for everyo
         'home.promo.review.min_boards': '1',
         'home.promo.review.every_days': '60',
     });
-    // The app defaults to ON, so iOS and unknown clients must be told off.
-    assert.strictEqual(ReviewAskService.homeConfigKeys('ios', {})['home.promo.review.show'], 'false');
+    // iOS from 1.2 (1.1 has no code that reads it). The app defaults to ON, so
+    // unknown clients must be told off.
+    assert.strictEqual(ReviewAskService.homeConfigKeys('ios', {})['home.promo.review.show'], 'true');
     assert.strictEqual(ReviewAskService.homeConfigKeys('unknown', {})['home.promo.review.show'], 'false');
     assert.strictEqual(ReviewAskService.homeConfigKeys(undefined, {})['home.promo.review.show'], 'false');
 });
@@ -5753,14 +5754,14 @@ test('flags: an app sees only its own targets, as strings, and never a server fl
     });
 });
 
-test('flags: the screensaver designer is served to Android only, off until turned on', async () => {
+test('flags: the screensaver designer is served to both apps, off until turned on', async () => {
     const { FeatureFlagService: F } = await flagModule();
     F.adoptLive({});
-    assert.strictEqual(F.homeConfigKeys('android', {})['flag.dream.designer'], 'false');
-    assert.strictEqual(F.homeConfigKeys('android', { FLAG_DREAM_DESIGNER: 'true' })['flag.dream.designer'], 'true');
-    // Never reaches the iOS app, even turned on.
-    assert.strictEqual(F.homeConfigKeys('ios', {})['flag.dream.designer'], 'false');
-    assert.strictEqual(F.homeConfigKeys('ios', { FLAG_DREAM_DESIGNER: 'true' })['flag.dream.designer'], 'false');
+    for (const p of ['android', 'ios']) {
+        assert.strictEqual(F.homeConfigKeys(p, {})['flag.dream.designer'], 'false', p);
+        assert.strictEqual(F.homeConfigKeys(p, { FLAG_DREAM_DESIGNER: 'true' })['flag.dream.designer'], 'true', p);
+    }
+    assert.strictEqual(F.homeConfigKeys('web', { FLAG_DREAM_DESIGNER: 'true' })['flag.dream.designer'], 'false');
     assert.strictEqual(F.isOn('dream.designer', 'server', { FLAG_DREAM_DESIGNER: 'true' }), false);
 });
 
