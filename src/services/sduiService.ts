@@ -1,6 +1,7 @@
 import { getBaseUrl, getWebUrl, isStaging } from '../utils/formatters';
 import { assetUrl } from './assetVersionService';
 import { WhatsNewService } from './whatsNewService';
+import { ReviewAskService } from './reviewAskService';
 import { SupportMoneyConfigService } from './supportMoneyConfigService';
 import { FeatureFlagService } from './featureFlagService';
 import { DirectionSignService } from './directionSignService';
@@ -1117,6 +1118,9 @@ export class SduiService {
                 ...SupportMoneyConfigService.homeConfigKeys(platform),
                 // The one-time "What's new" screen after the Android v1 update.
                 ...WhatsNewService.homeConfigKeys(),
+                // The store rating ask (`home.promo.review.*`): off switch and
+                // which platforms get it. See ReviewAskService.
+                ...ReviewAskService.homeConfigKeys(platform),
             }
         };
     }

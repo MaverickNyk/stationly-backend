@@ -46,6 +46,7 @@ import { verifyStripeSignature, signPayloadForTest } from '../utils/stripeSignat
 import { SupportMoneyConfigService, SupportMoneyCardConfig } from '../services/supportMoneyConfigService';
 import { SupportMoneyStatsService, londonMonth, txnSource } from '../services/supportMoneyStatsService';
 import { WhatsNewService } from '../services/whatsNewService';
+import { ReviewAskService } from '../services/reviewAskService';
 import {
     SupportMoneyService, StripeEventLedger, txnIdFor, isUsableUid,
 } from '../services/supportMoneyService';
@@ -1294,6 +1295,32 @@ async function withEnvVars(vars: Record<string, string | undefined>, body: () =>
         }
     }
 }
+
+test('review ask: served on for Android only by default, explicit off for everyone else', () => {
+    const k = ReviewAskService.homeConfigKeys('android', {});
+    assert.deepStrictEqual(k, {
+        'home.promo.review.show': 'true',
+        'home.promo.review.min_days': '4',
+        'home.promo.review.min_boards': '1',
+        'home.promo.review.every_days': '60',
+    });
+    // The app defaults to ON, so iOS and unknown clients must be told off.
+    assert.strictEqual(ReviewAskService.homeConfigKeys('ios', {})['home.promo.review.show'], 'false');
+    assert.strictEqual(ReviewAskService.homeConfigKeys('unknown', {})['home.promo.review.show'], 'false');
+    assert.strictEqual(ReviewAskService.homeConfigKeys(undefined, {})['home.promo.review.show'], 'false');
+});
+
+test('review ask: env moves the switch and the numbers; bad numbers fall back', () => {
+    assert.strictEqual(ReviewAskService.homeConfigKeys('android', { REVIEW_ASK_PLATFORMS: 'none' })['home.promo.review.show'], 'false');
+    assert.strictEqual(ReviewAskService.homeConfigKeys('ios', { REVIEW_ASK_PLATFORMS: 'android, iOS' })['home.promo.review.show'], 'true');
+    const k = ReviewAskService.homeConfigKeys('android', {
+        REVIEW_ASK_MIN_DAYS: '7', REVIEW_ASK_MIN_BOARDS: '2', REVIEW_ASK_EVERY_DAYS: 'soon',
+    });
+    assert.strictEqual(k['home.promo.review.min_days'], '7');
+    assert.strictEqual(k['home.promo.review.min_boards'], '2');
+    assert.strictEqual(k['home.promo.review.every_days'], '60');
+    assert.strictEqual(ReviewAskService.homeConfigKeys('android', { REVIEW_ASK_EVERY_DAYS: '0' })['home.promo.review.every_days'], '60');
+});
 
 test('support reach: the on-open ask is served to Android only by default, never to iOS', async () => {
     // iOS 1.1 in the App Store has no code that reads these keys, and a future
