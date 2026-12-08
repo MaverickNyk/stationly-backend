@@ -201,6 +201,36 @@ export class StationStreamHub {
         return sent;
     }
 
+    /** Every stop id somebody is watching right now. */
+    static subscribedIds(): string[] {
+        return [...this.rooms.entries()].filter(([, room]) => room.size > 0).map(([id]) => id);
+    }
+
+    /**
+     * A station closure changed at [naptanId]: tell everyone watching it.
+     *
+     * The iPhone's live path for closures (I12-13). Android hears them on the
+     * FCM `Station_<id>` topic; iOS subscribes to no topics, so without this an
+     * open app learnt of a closure only at its next REST refresh. [payload] is
+     * the REST answer's shape (`StationStatusService.notices`), which the shared
+     * `StationNoticeStore.adopt` already reads, so an ended closure clears too.
+     *
+     * Not cached: unlike departures there is no snapshot to replay. A new
+     * subscriber asks REST, which every board refresh already does.
+     */
+    static sendStationStatus(naptanId: string, payload: unknown): number {
+        const id = this.normalise(naptanId);
+        const room = id ? this.rooms.get(id) : undefined;
+        if (!room || room.size === 0) return 0;
+        const frame = `{"type":"station_status","station":${JSON.stringify(id)},"payload":${JSON.stringify(payload)}}`;
+        let sent = 0;
+        for (const socket of room) {
+            if (socket.readyState !== WebSocket.OPEN) continue;
+            try { socket.send(frame); sent++; } catch { /* dropped mid-write; cleanup runs on 'close' */ }
+        }
+        return sent;
+    }
+
     /**
      * Deliver an account-level frame to every socket a user has open.
      *
@@ -248,36 +278,6 @@ export class StationStreamHub {
      *
      * @returns the number of sockets written to.
      */
-    /** Every stop id somebody is watching right now. */
-    static subscribedIds(): string[] {
-        return [...this.rooms.entries()].filter(([, room]) => room.size > 0).map(([id]) => id);
-    }
-
-    /**
-     * A station closure changed at [naptanId]: tell everyone watching it.
-     *
-     * The iPhone's live path for closures (I12-13). Android hears them on the
-     * FCM `Station_<id>` topic; iOS subscribes to no topics, so without this an
-     * open app learnt of a closure only at its next REST refresh. [payload] is
-     * the REST answer's shape (`StationStatusService.notices`), which the shared
-     * `StationNoticeStore.adopt` already reads, so an ended closure clears too.
-     *
-     * Not cached: unlike departures there is no snapshot to replay. A new
-     * subscriber asks REST, which every board refresh already does.
-     */
-    static sendStationStatus(naptanId: string, payload: unknown): number {
-        const id = this.normalise(naptanId);
-        const room = id ? this.rooms.get(id) : undefined;
-        if (!room || room.size === 0) return 0;
-        const frame = `{"type":"station_status","station":${JSON.stringify(id)},"payload":${JSON.stringify(payload)}}`;
-        let sent = 0;
-        for (const socket of room) {
-            if (socket.readyState !== WebSocket.OPEN) continue;
-            try { socket.send(frame); sent++; } catch { /* dropped mid-write; cleanup runs on 'close' */ }
-        }
-        return sent;
-    }
-
     static sendToUid(uid: string, payload: Record<string, unknown>): number {
         if (!uid) return 0;
 

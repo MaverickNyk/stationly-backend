@@ -50,6 +50,33 @@ export class SupportMoneyController {
     }
 
     /**
+     * Log every App Store payment check that does not end in a 2xx (PR #198
+     * reviews), with the Apple transaction id: no or expired sign-in token
+     * (401), the rate limit (429), Apple's check failing or unavailable
+     * (400/503), or an error (500). iOS 1.1 has already finished the purchase
+     * with Apple and never sends it again, so this line is the only trace of a
+     * payment to credit by hand. The ids are read from the payload WITHOUT
+     * checking it, only to find the purchase in App Store Connect; nothing
+     * here credits anything. No email, no token.
+     */
+    static logRefusedIap(req: Request, res: Response, next: NextFunction): void {
+        res.on('finish', () => {
+            if (res.statusCode < 300) return;
+            let txn = 'unknown';
+            let env = 'unknown';
+            try {
+                const part = String(req.body?.signedPayload ?? '').split('.')[1] ?? '';
+                const claimed = JSON.parse(Buffer.from(part.replace(/-/g, '+').replace(/_/g, '/'), 'base64').toString('utf8'));
+                txn = String(claimed?.transactionId ?? 'unknown');
+                env = String(claimed?.environment ?? 'unknown');
+            } catch { /* not a JWS: logged as unknown */ }
+            const bodyUid = typeof req.body?.uid === 'string' ? req.body.uid : 'none';
+            console.error(`APPLE_IAP: ❌ REFUSED (${res.statusCode}) transaction ${txn} (${env}), body uid ${bodyUid}: a 1.1 purchase here is not retried; credit by hand if Apple confirms it`);
+        });
+        next();
+    }
+
+    /**
      * Verify a StoreKit 2 in-app purchase JWS transaction from iOS and credit it.
      * Body: `{ signedPayload }`. Needs the user's Firebase bearer: the account
      * credited is the one the token proves. A `uid` in the body (sent by 1.1)
@@ -62,31 +89,6 @@ export class SupportMoneyController {
      *   transaction and sends it again later.
      * - 503 `{ reason }`: we could not check it right now; send it again later.
      */
-    /**
-     * Log an App Store payment check that is refused before it is read: no or
-     * expired sign-in token (401), or the rate limit (429). iOS 1.1 has
-     * already finished the purchase with Apple and never sends it again, so
-     * this line is the only trace of a payment to credit by hand. The ids are
-     * read from the payload WITHOUT checking it, only to find the purchase in
-     * App Store Connect; nothing here credits anything. No email, no token.
-     */
-    static logRefusedIap(req: Request, res: Response, next: NextFunction): void {
-        res.on('finish', () => {
-            if (res.statusCode !== 401 && res.statusCode !== 429) return;
-            let txn = 'unknown';
-            let env = 'unknown';
-            try {
-                const part = String(req.body?.signedPayload ?? '').split('.')[1] ?? '';
-                const claimed = JSON.parse(Buffer.from(part.replace(/-/g, '+').replace(/_/g, '/'), 'base64').toString('utf8'));
-                txn = String(claimed?.transactionId ?? 'unknown');
-                env = String(claimed?.environment ?? 'unknown');
-            } catch { /* not a JWS: logged as unknown */ }
-            const bodyUid = typeof req.body?.uid === 'string' ? req.body.uid : 'none';
-            console.error(`APPLE_IAP: ❌ REFUSED BEFORE CHECK (${res.statusCode}) transaction ${txn} (${env}), body uid ${bodyUid}: a 1.1 purchase here is not retried; credit by hand if Apple confirms it`);
-        });
-        next();
-    }
-
     static async verifyIAP(req: Request, res: Response): Promise<void> {
         const uid = (req as any).user?.uid;
         if (!uid || typeof uid !== 'string') {

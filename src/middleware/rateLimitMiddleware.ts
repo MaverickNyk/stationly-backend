@@ -67,9 +67,6 @@ export class RateLimitMiddleware {
     });
 
     /**
-     * Strict limiter: Protects sensitive user sync endpoints.
-     */
-    /**
      * The App Store payment check, on its own counter (PR #198 review).
      *
      * It must not share `strict`'s budget with `/user/*`: iOS 1.1 finishes a
@@ -88,6 +85,9 @@ export class RateLimitMiddleware {
         legacyHeaders: false,
     });
 
+    /**
+     * Strict limiter: Protects sensitive user sync endpoints.
+     */
     static strict = rateLimit({
         windowMs: 15 * 60 * 1000,
         // Per-UID now (not the shared key), so this can be generous without one

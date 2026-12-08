@@ -2920,7 +2920,7 @@ test('verify-iap route I12-02: needs the user token and its own rate limit (not 
     assert.ok(!handles.includes(RateLimitMiddleware.strict), 'not on the /user budget: a 1.1 purchase refused there is lost');
 });
 
-test('verify-iap refusal log: a 401 names the Apple transaction, a 200 logs nothing', async () => {
+test('verify-iap refusal log: every non-2xx names the Apple transaction, a 200 logs nothing', async () => {
     const { SupportMoneyController } = await import('../controllers/supportMoneyController');
     const jws = (o: any) => `h.${Buffer.from(JSON.stringify(o)).toString('base64url')}.s`;
     const run = (status: number) => {
@@ -2939,7 +2939,12 @@ test('verify-iap refusal log: a 401 names the Apple transaction, a 200 logs noth
     assert.strictEqual(refused.lines.length, 1);
     assert.ok(refused.lines[0].includes('380002674219638') && refused.lines[0].includes('Production'));
     assert.strictEqual(run(200).lines.length, 0);
-    assert.strictEqual(run(400).lines.length, 0, 'a refusal after the check is logged by the service');
+    for (const status of [400, 403, 429, 500, 503]) {
+        const r = run(status);
+        assert.strictEqual(r.lines.length, 1, `${status} logged`);
+        assert.ok(r.lines[0].includes('380002674219638'), `${status} names the transaction`);
+    }
+    assert.strictEqual(run(201).lines.length, 0);
 });
 
 test('verify-iap controller I12-02: credits the token\'s account, ignores a body uid, maps refusals to 400/503 with final', async () => {

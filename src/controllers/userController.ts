@@ -25,6 +25,30 @@ function asDeviceId(value: unknown): string | undefined {
 export class UserController {
 
     /**
+     * Whether the signed-in account's email is verified (I12-12).
+     *
+     * The token says so, and the token can be up to an hour stale: the app's
+     * "I've verified" button reloads the user but synced with the cached token,
+     * which still said `false`, so every email signup that verified that way was
+     * stored "Unverified" and never got its welcome email. When the token says
+     * no for an email/password account, ask Firebase Auth for the real record:
+     * one lookup, only for those accounts, and it fixes every app version at
+     * once. Any failure keeps the token's answer.
+     */
+    static async verifiedNow(
+        tokenUser: { uid?: string; emailVerified?: boolean; signInProvider?: string } | undefined,
+        getUser: (uid: string) => Promise<{ emailVerified?: boolean }> = (uid) => auth.getUser(uid),
+    ): Promise<boolean> {
+        if (tokenUser?.emailVerified === true) return true;
+        if (!tokenUser?.uid || tokenUser.signInProvider !== 'password') return false;
+        try {
+            return (await getUser(tokenUser.uid)).emailVerified === true;
+        } catch {
+            return false;
+        }
+    }
+
+    /**
      * @swagger
      * /user/sync/profile:
      *   post:
@@ -49,30 +73,6 @@ export class UserController {
      *       400:
      *         description: Missing required fields
      */
-    /**
-     * Whether the signed-in account's email is verified (I12-12).
-     *
-     * The token says so, and the token can be up to an hour stale: the app's
-     * "I've verified" button reloads the user but synced with the cached token,
-     * which still said `false`, so every email signup that verified that way was
-     * stored "Unverified" and never got its welcome email. When the token says
-     * no for an email/password account, ask Firebase Auth for the real record:
-     * one lookup, only for those accounts, and it fixes every app version at
-     * once. Any failure keeps the token's answer.
-     */
-    static async verifiedNow(
-        tokenUser: { uid?: string; emailVerified?: boolean; signInProvider?: string } | undefined,
-        getUser: (uid: string) => Promise<{ emailVerified?: boolean }> = (uid) => auth.getUser(uid),
-    ): Promise<boolean> {
-        if (tokenUser?.emailVerified === true) return true;
-        if (!tokenUser?.uid || tokenUser.signInProvider !== 'password') return false;
-        try {
-            return (await getUser(tokenUser.uid)).emailVerified === true;
-        } catch {
-            return false;
-        }
-    }
-
     static async syncProfile(req: Request, res: Response) {
         const { uid, email, displayName, photoURL, signInProvider, deviceId, deviceInfo, ...other } = req.body;
 
