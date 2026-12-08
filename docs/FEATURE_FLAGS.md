@@ -47,7 +47,7 @@ PUT /api/v1/admin/flags
 
 | Flag | Targets | What |
 |---|---|---|
-| `stationStatus.show` | android | The app shows station closures. It receives them either way: STATION_STATUS.md |
+| `stationStatus.show` | android, ios (1.2+) | The app shows station closures. It receives them either way: STATION_STATUS.md. iOS gets live changes over the WebSocket (`station_status` frame) and REST, not FCM |
 | `dream.designer` | android (iOS untested, so not served to it) | The screensaver designer: more layouts, several stations, night. Off: the two classic layouts. App plan: StationlyUI docs/SCREENSAVER_DESIGNER_PLAN.md |
 
 ## Not here

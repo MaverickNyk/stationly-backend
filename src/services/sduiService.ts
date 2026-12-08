@@ -1116,8 +1116,9 @@ export class SduiService {
                 // shape and `show` switch as the widget/dream promos above.
                 // All owned by SupportMoneyConfigService; `SUPPORT_MONEY_*_ENABLED` gates it per platform.
                 ...SupportMoneyConfigService.homeConfigKeys(platform),
-                // The one-time "What's new" screen after the Android v1 update.
-                ...WhatsNewService.homeConfigKeys(),
+                // The one-time "What's new" screen after an update: Android v1 to
+                // 2.0, and iPhone 1.x to 1.2 (its own copy, by platform).
+                ...WhatsNewService.homeConfigKeys(process.env, platform),
                 // The store rating ask (`home.promo.review.*`): off switch and
                 // which platforms get it. See ReviewAskService.
                 ...ReviewAskService.homeConfigKeys(platform),

@@ -1,4 +1,5 @@
 import { LocalDbService } from './localDbService';
+import { StationStreamHub } from './stationStreamHub';
 
 /**
  * Which stations are closed, as the Syncer tells us: it asks TfL, decides and
@@ -64,11 +65,58 @@ export class StationStatusService {
         await this.look(p.group, now, true);
         const before = this.states[p.group];
         if (at <= before.at) return false;
+        // What the watched stops of this group said BEFORE, to stream only changes.
+        const watched = StationStreamHub.subscribedIds().filter(id => groupOf(id) === p.group);
+        const said = new Map(watched.map(id => [id, this.fingerprint(p.group, id, now)] as const));
         this.states[p.group] = this.read({ ...p, at });
         await this.keep(p.group, { ...p, at });
         await this.log(at, before, this.states[p.group]);
         await this.purge(now);
+        this.stream(p.group, said, now);
         return true;
+    }
+
+    /**
+     * What a board would be told about [id] now, as a comparable string.
+     * Without `at` / `expiresAt`: the Syncer restamps them on every poll, so
+     * keeping them made every poll look like a change (PR #198 review).
+     */
+    private static fingerprint(group: Group, id: string, now: number): string {
+        if (!this.states[group].known || !this.fresh(group, now)) return 'unknown';
+        return JSON.stringify(this.current(group, now).filter(n => n.id === id)
+            .map(({ at, expiresAt, ...rest }) => rest));
+    }
+
+    /**
+     * When each stop was last streamed (this worker). An unchanged notice is
+     * streamed again after this long, as the Syncer re-sends it to phones
+     * (`StationNotice.RESEND_MS`), so an open board's copy never reaches its
+     * `expiresAt` (2 h 15 min) while the closure lasts.
+     */
+    private static readonly RESTREAM_MS = 60 * 60_000;
+    private static lastStreamed = new Map<string, number>();
+
+    /**
+     * Stream every watched stop whose answer changed (I12-13): the live path for
+     * an iPhone, which has no FCM topic. Only a stop we can answer for: an
+     * unknown one is left as the app has it, exactly as REST leaves it.
+     * Never throws: a failed send must not fail the Syncer's post.
+     */
+    private static stream(group: Group, said: Map<string, string>, now: number): void {
+        try {
+            if (!this.states[group].known || !this.fresh(group, now)) return;
+            for (const [id, before] of said) {
+                const unchanged = this.fingerprint(group, id, now) === before;
+                if (unchanged && now - (this.lastStreamed.get(id) ?? 0) < this.RESTREAM_MS) continue;
+                this.lastStreamed.set(id, now);
+                StationStreamHub.sendStationStatus(id, {
+                    known: { [id]: this.states[group].at },
+                    notices: this.current(group, now).filter(n => n.id === id),
+                });
+            }
+        } catch (e: any) {
+            console.warn('STATION_STATUS: stream failed', e?.message);
+        }
     }
 
     private static read(p: StationStatusPost): State {
@@ -188,5 +236,6 @@ export class StationStatusService {
         this.states = { rail: empty(), bus: empty() };
         this.lookedAt = { rail: 0, bus: 0 };
         this.purgedAt = 0;
+        this.lastStreamed = new Map();
     }
 }

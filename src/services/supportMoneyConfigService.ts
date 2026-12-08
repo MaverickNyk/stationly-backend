@@ -182,10 +182,12 @@ function envStr(name: string, fallback = ''): string {
 
 /**
  * Is the on-open ask switched on for this client? A comma list of platforms in
- * SUPPORT_MONEY_ASK_ON_OPEN_PLATFORMS, `android` when unset, `none` for nobody.
+ * SUPPORT_MONEY_ASK_ON_OPEN_PLATFORMS, `android,ios` when unset, `none` for
+ * nobody. iOS from 1.2 (owner, 2026-11-30: the same prompts as Android 2.0);
+ * the live iOS 1.1 has no code that reads the key.
  */
 function askOnOpen(platform?: string): boolean {
-    const list = envStr('SUPPORT_MONEY_ASK_ON_OPEN_PLATFORMS', 'android')
+    const list = envStr('SUPPORT_MONEY_ASK_ON_OPEN_PLATFORMS', 'android,ios')
         .split(',').map(x => x.trim().toLowerCase()).filter(Boolean);
     return !!platform && list.includes(platform);
 }
@@ -703,8 +705,8 @@ export class SupportMoneyConfigService {
             // whatever they answered. Same banner, same "Maybe later".
             //
             // Per platform, because the clients that read it are new: Android
-            // 2.0 first. A future iOS build gets it only when its platform is
-            // added to SUPPORT_MONEY_ASK_ON_OPEN_PLATFORMS.
+            // 2.0 and iOS 1.2 (iOS 1.1 ignores it). SUPPORT_MONEY_ASK_ON_OPEN_PLATFORMS
+            // turns a platform off without a release.
             'home.promo.support_money.ask_on_open': String(askOnOpen(p)),
             'home.promo.support_money.ask_min_days': String(envInt('SUPPORT_MONEY_ASK_MIN_DAYS', 2)),
             'home.promo.support_money.ask_every_days': String(envInt('SUPPORT_MONEY_ASK_EVERY_DAYS', 2)),
@@ -749,7 +751,9 @@ export class SupportMoneyConfigService {
                 "Couldn't open checkout. Make sure you're signed in and try again.",
             // What a platform store said about a payment started from the sheet,
             // shown in the same line as the error above (client: StoreNotice).
-            // Android's Play Billing raises them today; iOS keeps StoreKit's own.
+            // Raised by Android's Play Billing and, from iOS 1.2, by StoreKit
+            // (which replaced its hard-coded alerts with these). Store-neutral
+            // wording on purpose: one key serves both platforms.
             'support_money.store.unavailable': "We couldn't open the payment right now. Please try again in a moment.",
             'support_money.store.failed': "That payment didn't go through. Please try again.",
             'support_money.store.pending': "Your payment is pending. We'll add it as soon as it's confirmed.",
