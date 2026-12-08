@@ -4,9 +4,10 @@ A line can have Good Service while a station on it is closed. Boards showed the
 line's status and whatever departures TfL listed, so a closed station looked open.
 
 ```
-TfL <- Syncer -> FCM  Station_<id>   (type: station_status)
+TfL <- Syncer -> FCM  Station_<id>   (type: station_status)       Android
          |
-         -> backend -> REST  GET /stations/status?ids=
+         -> backend -> REST  GET /stations/status?ids=             both
+                    -> WebSocket  {"type":"station_status"}         iOS (no FCM topics)
 ```
 
 The same shape as line status: the Syncer fetches, decides and pushes; the backend
@@ -150,3 +151,17 @@ message without `payload`; iOS 1.1 has no Firebase messaging.
 
 Not: the screensaver, a 2x2 widget, a v1 phone receiving a push (read in its code), a
 real rail closure.
+
+## iOS (1.2, I12-13)
+iOS subscribes to no FCM topic, so it hears closures two ways:
+- **Live, while the app is open:** on every Syncer post the backend compares what
+  each WATCHED stop would be told before and after, and streams the stops that
+  changed to their WebSocket room as `{"type":"station_status","station":id,
+  "payload":{known,notices}}`, the REST answer's shape (`StationStatusService.stream`,
+  `StationStreamHub.sendStationStatus`). An ended closure streams too (known, no
+  notice). An answer the Syncer is not sure of is never streamed.
+- **REST, always:** every board refresh (foreground, pull, background app refresh)
+  asks `/stations/status` beside departures.
+The widget extension cannot ask for itself; the app writes the decision beside each
+board (`WidgetNotice`, with `validUntil` so a closure that ends while the app sleeps
+does not stay on screen) and the extension's own refresh skips the feeds it hides.

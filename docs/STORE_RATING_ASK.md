@@ -18,19 +18,19 @@ Set in `.env.defaults` (not secrets), served per platform by `ReviewAskService.h
 
 | Env | Default | Served key | Meaning |
 |---|---|---|---|
-| `REVIEW_ASK_PLATFORMS` | `android` | `home.promo.review.show` | `true` for listed platforms, `false` for every other client. `none` = off everywhere. |
+| `REVIEW_ASK_PLATFORMS` | `android,ios` | `home.promo.review.show` | `true` for listed platforms, `false` for every other client. `none` = off everywhere. |
 | `REVIEW_ASK_MIN_DAYS` | `4` | `home.promo.review.min_days` | Separate days of use before the first ask |
 | `REVIEW_ASK_MIN_BOARDS` | `1` | `home.promo.review.min_boards` | Boards needed |
 | `REVIEW_ASK_EVERY_DAYS` | `60` | `home.promo.review.every_days` | Least days between two asks on one device |
 
 A number that is missing, not a number, or below 1 falls back to the default (backend) or to at least 1 (app).
 
-**Why `show` is sent as `false` and not left out:** the app's own default is ON, so a client that is not told anything asks. Sending `false` to every platform not listed is what keeps iOS quiet until it is added.
+**Why `show` is sent as `false` and not left out:** the app's own default is ON, so a client that is not told anything asks. Sending `false` to every platform not listed is what keeps other clients quiet.
 
 ### Common changes
 
 - **Turn it off everywhere:** `REVIEW_ASK_PLATFORMS=none`, deploy the backend.
-- **Turn it on for iOS** (once iOS 1.2 is out and checked): `REVIEW_ASK_PLATFORMS=android,ios`.
+- **Android only:** `REVIEW_ASK_PLATFORMS=android`. On for iOS from 1.2 (owner, 2026-12-08); 1.1 ignores the keys.
 - **Ask sooner or less often:** change `REVIEW_ASK_MIN_DAYS` / `REVIEW_ASK_EVERY_DAYS`.
 
 A change reaches phones the next time they fetch home-config. No app release. App versions before Android 2.0.1 and iOS 1.2 ignore these keys.

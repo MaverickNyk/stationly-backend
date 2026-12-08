@@ -1,5 +1,5 @@
 import { SupportMoneyStatsService } from './supportMoneyStatsService';
-import { SupportPayment, PAYMENTS_COLLECTION, paymentDocId, entryToWrite } from './supportPayments';
+import { SupportPayment, PAYMENTS_COLLECTION, paymentDocId, entryToWrite, claimedByOther } from './supportPayments';
 import { SupportReceiptService } from './supportReceipt/supportReceiptService';
 import admin from 'firebase-admin';
 import { db, auth } from '../config/firebase';
@@ -207,6 +207,17 @@ export interface SupportMoneyEntry {
 export interface SupportMoneyView {
     /** Is the Supporter badge showing right now? The only field the UI branches on. */
     isActiveSupporter: boolean;
+    /**
+     * When the badge this answer describes ends, epoch ms; 0 when not active.
+     *
+     * Still the server's decision, not a window handed to the client: the
+     * client never learns `SUPPORT_MONEY_BADGE_DURATION_DAYS`, only the instant
+     * the server itself computed. It exists so the app can keep showing a
+     * supporter's badge across a failed profile request (a timeout, a 429)
+     * without ever showing it past this moment, which a remembered boolean
+     * could not promise. Additive: clients that predate it ignore it.
+     */
+    activeUntilMs: number;
     /** Lifetime contributions. Powers "you've done this {n} times" copy only — never a list. */
     count: number;
     /**
@@ -234,7 +245,7 @@ export interface SupportMoneyView {
  */
 export interface RecordSupportMoneyResult {
     recorded: boolean;
-    reason?: 'duplicate_txn' | 'missing_account';
+    reason?: 'duplicate_txn' | 'missing_account' | 'claimed_by_other';
     /** Lifetime count after this write. 0 when nothing was recorded. */
     count: number;
     /**
@@ -298,12 +309,14 @@ export function projectSupportMoneyForClient(
 ): SupportMoneyView {
     const all = readSupportMoneyEntries(raw);
     const latest = all[0];
+    const active = !!latest && nowMs - latest.atMs < windowMs;
     return {
         // `nowMs - atMs < windowMs` rather than a stored expiry, so the badge
         // lapses on its own the instant the clock passes it: no expiry job, no
         // state to go stale, and a phone that was offline for the whole month
         // comes back to the right answer.
-        isActiveSupporter: !!latest && nowMs - latest.atMs < windowMs,
+        isActiveSupporter: active,
+        activeUntilMs: active ? latest.atMs + windowMs : 0,
         count: all.length,
         entries: latest ? [latest] : [],
     };
@@ -1696,10 +1709,18 @@ export class UserService {
          * transaction (see entryToWrite): with a new payment, and on a
          * duplicate whose entry is missing (a payment from before the ledger).
          * Its `kind` decides whether the payment counts in the monthly total.
-         * Omitted only for an unsigned Apple payload, which is credited to the
-         * account but never booked.
+         * Every rail sends one.
          */
         payment?: SupportPayment;
+        /**
+         * Refuse (`claimed_by_other`) when the ledger already books this
+         * payment to a different account. Apple only (I12-02: a signed payload
+         * can be replayed by another signed-in account). Google Play and
+         * Stripe keep their behaviour from before: a Play purchase refused
+         * here would stay unconsumed and be refunded by Google, and the
+         * webhook would still send the receipt (PR #198 review, 2026-12-08).
+         */
+        refuseIfClaimedByOther?: boolean;
     }): Promise<RecordSupportMoneyResult> {
         AdminMirror.markDirty(input.uid);
         const { uid, txnId, amountMinor, currency } = input;
@@ -1719,6 +1740,13 @@ export class UserService {
             if (!snap.exists) {
                 console.error(`SUPPORT_MONEY: ❌ recordSupportMoney — no account ${uid} (payment for a deleted user, txn ${txnId})`);
                 return { recorded: false as const, reason: 'missing_account' as const, count: 0 };
+            }
+
+            if (input.refuseIfClaimedByOther === true && claimedByOther(storedEntry, uid)) {
+                // The ledger books this payment to another account already. Credit
+                // nobody twice; the ledger entry is left as it is.
+                console.error(`SUPPORT_MONEY: ❌ recordSupportMoney — ${txnId} already belongs to another account; not credited to ${uid}`);
+                return { recorded: false as const, reason: 'claimed_by_other' as const, count: 0 };
             }
 
             const data = snap.data() ?? {};
