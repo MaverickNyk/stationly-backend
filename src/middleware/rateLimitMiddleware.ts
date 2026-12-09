@@ -56,6 +56,34 @@ export class RateLimitMiddleware {
         legacyHeaders: false,
     });
 
+    /**
+     * The public website feeds (/api/v1/web/*). Their own bucket, so website
+     * visitors never use up the app's /lines allowance and the app never blocks
+     * the website.
+     *
+     * Keyed by Cloudflare's CF-Connecting-IP when present. nginx sets no real_ip,
+     * so req.ip is the Cloudflare edge address, shared by everyone routed through
+     * that edge; keying on it would let one busy city block itself. The header
+     * can be forged by a client that reaches the origin directly, but these
+     * endpoints are read-only and served from memory, so the worst case is a
+     * client that dodges this limit, not one that costs us TfL calls.
+     *
+     * Generous on purpose: a status tab polls about 2 requests a minute.
+     */
+    static web = rateLimit({
+        windowMs: 15 * 60 * 1000,
+        max: 1500,
+        keyGenerator: (req: Request): string => {
+            const cf = req.headers['cf-connecting-ip'];
+            const ip = (typeof cf === 'string' && cf.trim()) || req.ip?.replace(/^::ffff:/, '') || 'unknown';
+            return `web:${ip}`;
+        },
+        validate,
+        message: { error: "Too Many Requests", message: "Too many requests. Please try again in a few minutes." },
+        standardHeaders: true,
+        legacyHeaders: false,
+    });
+
     static sdui = rateLimit({
         windowMs: 15 * 60 * 1000,
         max: 300,
