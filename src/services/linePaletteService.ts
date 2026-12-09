@@ -119,6 +119,18 @@ export class LinePaletteService {
     static brand(): Record<string, string> { return { ...this.BRAND }; }
     static modes(): Record<string, string> { return { ...this.MODES }; }
 
+    /** Dark-surface legible colour for a line id, falling back to brand or mode tint. */
+    static darkHex(lineId: string, mode?: string): string {
+        const key = lineId.trim().toLowerCase();
+        if (this.DARK[key]) return this.DARK[key];
+        if (this.BRAND[key]) return this.BRAND[key];
+        if (mode) {
+            const modeKey = mode.trim().toLowerCase();
+            if (this.MODES[modeKey]) return this.MODES[modeKey];
+        }
+        return this.MODE_DEFAULT;
+    }
+
     /** Every wire form, ready to spread into `getHomeConfig().strings`. */
     static homeConfigKeys(): Record<string, string> {
         const out: Record<string, string> = {};
