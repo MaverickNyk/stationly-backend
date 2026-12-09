@@ -96,6 +96,24 @@ export class LineSeverityService {
         return this.TABLE.filter(e => e.tone === 'red').map(e => e.tfl);
     }
 
+    /** Classify a TfL severity string into display label, tone, and worst-first rank. */
+    static classify(severity?: string | null): { display: string; tone: SeverityTone; rank: number } {
+        const raw = (severity || '').trim();
+        if (!raw) return { display: 'Good service', tone: 'green', rank: 2000 };
+        const lower = raw.toLowerCase();
+        const idx = this.TABLE.findIndex(e => e.tfl.toLowerCase() === lower);
+        if (idx >= 0) {
+            const entry = this.TABLE[idx];
+            return {
+                display: entry.display,
+                tone: entry.tone,
+                rank: entry.tone === 'green' ? 2000 : idx,
+            };
+        }
+        // Unknown severity sorts above Good Service so new disruption labels never get buried.
+        return { display: raw, tone: 'amber', rank: 1000 };
+    }
+
     /**
      * Every wire form, ready to spread into `getHomeConfig().strings`.
      *

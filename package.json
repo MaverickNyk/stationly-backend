@@ -7,7 +7,7 @@
         "build": "tsc",
         "start": "node dist/server.js",
         "dev": "nodemon src/server.ts",
-        "test": "ts-node src/tests/run.ts && ts-node src/tests/email.test.ts && ts-node src/tests/supportReceipt.test.ts"
+        "test": "ts-node src/tests/run.ts && ts-node src/tests/email.test.ts && ts-node src/tests/supportReceipt.test.ts && ts-node src/tests/webStatus.test.ts"
     },
     "dependencies": {
         "@apple/app-store-server-library": "^3.1.0",

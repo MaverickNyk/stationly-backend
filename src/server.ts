@@ -24,6 +24,7 @@ import internalRoutes from './routes/internalRoutes';
 import { StripeWebhookController } from './controllers/stripeWebhookController';
 import { SupportMoneyReturnController } from './controllers/supportMoneyReturnController';
 import { SupportMoneyController } from './controllers/supportMoneyController';
+import { WebStatusController } from './controllers/webStatusController';
 import { SupportReceiptService } from './services/supportReceipt/supportReceiptService';
 import { attachStationStream } from './services/stationStreamServer';
 import { StationStreamHub } from './services/stationStreamHub';
@@ -604,6 +605,11 @@ app.get('/api/v1/support-money/return', SupportMoneyReturnController.render);
 // Payment Links). Read-only and cacheable, so it sits outside the API-key gate
 // like the waitlist POST.
 app.get('/api/v1/support-money/web', RateLimitMiddleware.sdui, SupportMoneyController.getWebConfig);
+// Public — live line status and TfL strike updates for stationly.co.uk (/status/ and /strikes/).
+// Read-only and cached in memory, so browsers fetch them without an X-Stationly-Key.
+app.get('/api/v1/web/lines/status', RateLimitMiddleware.web, WebStatusController.getLineStatuses);
+app.get('/api/v1/web/bus/status', RateLimitMiddleware.web, WebStatusController.getBusStatuses);
+app.get('/api/v1/web/strikes', RateLimitMiddleware.web, WebStatusController.getStrikes);
 
 // Admin routes — mounted BEFORE `apiRoutes` so they bypass the
 // client `X-Stationly-Key` middleware that apiRoutes installs at
