@@ -19,6 +19,7 @@ import { LineAlertService } from './services/lineAlertService';
 import { DataCacheService } from './services/dataCacheService';
 import { WaitlistController } from './controllers/waitlistController';
 import { RateLimitMiddleware } from './middleware/rateLimitMiddleware';
+import { noIndex } from './middleware/noIndexMiddleware';
 import { getWebUrl, getBaseUrl } from './utils/formatters';
 import internalRoutes from './routes/internalRoutes';
 import { StripeWebhookController } from './controllers/stripeWebhookController';
@@ -55,6 +56,9 @@ app.use(cors());
 app.use(helmet({
     contentSecurityPolicy: false, // Scalar needs this for its assets
 }));
+// Nothing this server answers belongs in search results (API JSON, /docs,
+// redirects). Header, not robots.txt: see noIndexMiddleware.ts.
+app.use(noIndex);
 
 // Public images (logo, store badges, mode icons, email uploads) are embedded
 // in EMAILS and in the admin console's preview, i.e. on other sites. Helmet's
