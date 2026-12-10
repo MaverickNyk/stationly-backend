@@ -4709,6 +4709,28 @@ test('GATE: enforcementEnabled reads the env per call rather than caching it', (
     }
 });
 
+test('NOINDEX: every response carries X-Robots-Tag noindex, including errors and redirects', async () => {
+    // The API host must never appear in Google. Checked through a real server
+    // because the header only matters on the wire.
+    const express = require('express');
+    const { noIndex } = require('../middleware/noIndexMiddleware');
+    const app = express();
+    app.use(noIndex);
+    app.get('/ok', (_req: any, res: any) => res.json({ ok: true }));
+    app.get('/moved', (_req: any, res: any) => res.redirect(302, '/ok'));
+    const server = await new Promise<any>(resolve => { const s = app.listen(0, () => resolve(s)); });
+    try {
+        const port = server.address().port;
+        for (const [path, status] of [['/ok', 200], ['/moved', 302], ['/missing', 404]] as const) {
+            const res = await fetch(`http://127.0.0.1:${port}${path}`, { redirect: 'manual' });
+            assert.strictEqual(res.status, status, path);
+            assert.strictEqual(res.headers.get('x-robots-tag'), 'noindex, nofollow', path);
+        }
+    } finally {
+        server.close();
+    }
+});
+
 test('GATE TRANSPORT: req.path inside the router is stripped of the /api/v1 mount prefix', async () => {
     // The one assumption EXEMPT_PREFIXES rests on, and the one a unit test
     // cannot see. If Express handed the middleware the full '/api/v1/sdui/...'
