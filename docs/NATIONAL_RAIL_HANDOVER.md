@@ -1,5 +1,11 @@
 # National Rail — research & implementation handover
 
+> **2026-12-11: read `docs/NATIONAL_RAIL_V2_PLAN.md` first.** It is the plan of record and
+> supersedes this document's delivery, selection and station-model design (National Rail
+> gets its own `railStations` collection, a separate provider behind the shared board and
+> delivery pipeline, LDBWS polling before the Push Port mirror). The data research here
+> (station list, identifiers, Darwin facts, measurements) still stands.
+
 **Status:** paused 2026-07-25. Station model built and 9 test docs live on **staging**. One
 product decision is open (see §7) and must be settled before seeding the remaining 2,636.
 
