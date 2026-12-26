@@ -102,7 +102,7 @@ export const DISPLAY_NAME_MAP: Record<string, string> = {
     "tube": "Underground",
     "dlr": "DLR",
     "overground": "Overground",
-    "elizabeth-line": "Elizabeth Line",
+    "elizabeth-line": "Elizabeth line", // TfL's own spelling, as the boards write it
     "bus": "Bus",
     "national-rail": "National Rail"
 };

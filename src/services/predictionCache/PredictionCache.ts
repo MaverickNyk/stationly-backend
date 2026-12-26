@@ -128,6 +128,17 @@ export class PredictionCache {
     }
 
     /**
+     * [getFresh] without counting: for the server's own looks (the learning
+     * round, learned reach and operators), which are not a phone asking and
+     * would skew the hit rate ops tune `freshForMs` by (code review, 2026-12-25).
+     */
+    static peekFresh(naptanId: string, maxAgeMs: number = this.freshForMs): StationPredictionResponse | undefined {
+        const entry = this.entries.get(this.normalise(naptanId));
+        if (!entry || Date.now() - entry.storedAt > maxAgeMs) return undefined;
+        return entry.payload;
+    }
+
+    /**
      * Fresh value, or the result of `fetcher()` — with concurrent callers for
      * the same station sharing ONE fetch.
      *
@@ -254,8 +265,25 @@ export class PredictionCache {
         this.writes[source]++;
 
         if (this.entries.size > this.maxEntries) this.evictOldest();
+        for (const listener of this.listeners) {
+            try { listener(id, payload); }
+            catch (e: any) { console.warn(`PREDICTION_CACHE: a stored-payload listener threw: ${e?.message ?? e}`); }
+        }
         return true;
     }
+
+    /**
+     * Told of every payload stored, after it is stored, from both producers
+     * (this is the single write-through). For bookkeeping that must see every
+     * board, such as the train companies seen at a rail station
+     * (RailStationOperators). Must be cheap; a listener that throws is logged
+     * and the write still stands.
+     */
+    static onStored(listener: (id: string, payload: StationPredictionResponse) => void): void {
+        this.listeners.push(listener);
+    }
+
+    private static listeners: Array<(id: string, payload: StationPredictionResponse) => void> = [];
 
     /**
      * Fill in each departure's branch token, in place, where a producer has not.

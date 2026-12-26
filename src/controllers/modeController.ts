@@ -4,6 +4,9 @@ import { TflApiClient } from '../client/TflApiClient';
 import { formatModeLabel, getIconUrl } from '../utils/formatters';
 import { TransportMode } from '../models';
 import { DataCacheService } from '../services/dataCacheService';
+import { filterModesForClient, flagsFor, railModeAllowed } from '../services/nationalRailGate';
+import { optionalUid } from '../middleware/optionalUser';
+import { orderModes } from '../services/railBannerService';
 
 import { EXEMPT_MODES, DISPLAY_NAME_MAP, capitalize } from '../utils/tflUtils';
 
@@ -35,7 +38,7 @@ const MODE_TINT: Record<string, string> = {
  * re-download. Bumping is cheap (one constant) — no need to wait for an
  * app release.
  */
-const MODE_ICON_VERSION = '2';
+const MODE_ICON_VERSION = '3';
 
 export class ModeController {
     /**
@@ -102,7 +105,14 @@ export class ModeController {
                 iconVersion: MODE_ICON_VERSION,
             }));
 
-            return res.json(formattedModes);
+            // National Rail only for builds that can render it (flag + version
+            // floor), the caller's account counted (flags on for some people first).
+            const uid = await optionalUid(req);
+            res.set('Vary', 'Authorization');
+            if (uid) res.set('Cache-Control', 'private, no-cache');
+            // National Rail first, left of Bus (`rail.mode.first`, owner 2026-12-26).
+            return res.json(orderModes(filterModesForClient(formattedModes, req.headers['x-stationly-client'] as string | undefined,
+                h => railModeAllowed(h, flagsFor(uid)))));
         } catch (error) {
             console.error("Error fetching modes:", error);
             const fallback = {

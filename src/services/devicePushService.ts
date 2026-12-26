@@ -436,4 +436,120 @@ export class DevicePushService {
 
         return outcome;
     }
+
+    /**
+     * Departures changed at [stations]: refresh the widgets of the devices
+     * watching them, each device at most once per [minGapMs] ([lastAt] holds
+     * when each was last sent one). `WidgetNudgeService` decides when.
+     *
+     * Widget pushes ONLY. Unlike `send`'s `widget.refresh`, a device with no
+     * widget token gets nothing rather than a background push: a nudge is
+     * routine, and waking an app every ten minutes for it would spend that
+     * phone's Background App Refresh for a widget it may not even have.
+     */
+    /**
+     * A nudge's body. No station ids: one flush can hold hundreds, past APNs'
+     * 4 KB (every push refused as PayloadTooLarge), the extension is reloaded
+     * rather than handed the payload, and each phone would learn which
+     * stations other accounts watch (backend code review, 2026-12-25).
+     */
+    static nudgePayload(): Record<string, unknown> {
+        return this.payload({ kind: 'widget.refresh', reason: 'departures' }, true);
+    }
+
+    static async nudgeWidgets(
+        stations: string[],
+        minGapMs: number,
+        lastAt: Map<string, number>,
+        now = Date.now(),
+    ): Promise<DevicePushOutcome> {
+        const outcome: DevicePushOutcome = {
+            kind: 'widget.refresh', devicesTargeted: 0, widgetPushes: 0, backgroundPushes: 0,
+            delivered: 0, failed: 0, pruned: 0, failures: {},
+        };
+        if (!stations.length || !ApnsService.isConfigured()) return outcome;
+
+        // By the widget token, the thing a push reaches: one phone can hold two
+        // rows carrying the same token (an old session and a new one), and
+        // keyed by device it was nudged twice a minute apart (staging, 07:31).
+        const key = (d: ReachableDevice) => d.widgetToken ?? '';
+        const seen = new Set<string>();
+        const audience = await this.cachedRowsForUids(await UserWatchIndex.uidsForStations(stations), now);
+        const due = audience.filter(d => {
+            const k = key(d);
+            if (!d.widgetToken || !k || seen.has(k)) return false;
+            seen.add(k);
+            return now - (lastAt.get(k) ?? 0) >= minGapMs;
+        });
+        outcome.devicesTargeted = due.length;
+        outcome.widgetPushes = due.length;
+        if (!due.length) return outcome;
+        // Marked before sending: a slow send must not let the next batch send again.
+        for (const d of due) lastAt.set(key(d), now);
+
+        const results = await ApnsService.sendMany(
+            due.map(d => ({ token: d.widgetToken as string, environment: d.environment })),
+            {
+                pushType: 'widgets',
+                payload: this.nudgePayload(),
+                // One per phone: if several are held for it, APNs keeps the latest.
+                collapseId: 'widget.nudge',
+                expirationSeconds: 300,
+            },
+        );
+        const prunable: string[] = [];
+        for (const result of results) {
+            if (result.ok) { outcome.delivered++; continue; }
+            outcome.failed++;
+            const reason = result.reason ?? 'Unknown';
+            outcome.failures[reason] = (outcome.failures[reason] ?? 0) + 1;
+            if (result.shouldUnregister) prunable.push(result.token);
+        }
+        if (prunable.length) {
+            await Promise.all(prunable.map(t => UserDeviceService.pruneToken(t)));
+            outcome.pruned = prunable.length;
+            // A pruned token must not be read back out of the cache.
+            this.nudgeRows.clear();
+        }
+        return outcome;
+    }
+
+    /**
+     * Each account's reachable devices, remembered for an hour, and six hours
+     * for an account with no iPhone widget (most: every Android-only account
+     * watching a station is looked up too, only to find nothing to nudge).
+     *
+     * The nudge runs all day off the Syncer's changes, so without this every
+     * watched station would cost its watchers' device reads every five minutes;
+     * at ten minutes, 2,000 accounts were over 200,000 reads a day. Stale is
+     * fine for a nudge: a widget token registered since is reached at the next
+     * lookup, and the widget refreshes on its own schedule until then. Never
+     * used by `send`, whose pushes must reach exactly who is registered now.
+     */
+    private static nudgeRows = new Map<string, { at: number; rows: ReachableDevice[] }>();
+    private static readonly NUDGE_ROWS_TTL_MS = 60 * 60_000;
+    private static readonly NUDGE_NO_WIDGET_TTL_MS = 6 * 60 * 60_000;
+    /** Accounts whose devices were read for a nudge since start: the cost, in `/stream-stats`. */
+    static nudgeAccountReads = 0;
+
+    private static async cachedRowsForUids(uids: string[], now: number): Promise<ReachableDevice[]> {
+        const out: ReachableDevice[] = [];
+        const missing: string[] = [];
+        for (const uid of uids) {
+            const hit = this.nudgeRows.get(uid);
+            const ttl = hit?.rows.some(r => r.widgetToken) ? this.NUDGE_ROWS_TTL_MS : this.NUDGE_NO_WIDGET_TTL_MS;
+            if (hit && now - hit.at < ttl) out.push(...hit.rows);
+            else missing.push(uid);
+        }
+        if (missing.length) {
+            this.nudgeAccountReads += missing.length;
+            const rows = await this.rowsForUids(missing);
+            const byUid = new Map<string, ReachableDevice[]>(missing.map(uid => [uid, []]));
+            for (const row of rows) byUid.get(row.uid ?? '')?.push(row);
+            if (this.nudgeRows.size > 20_000) this.nudgeRows.clear();
+            for (const [uid, list] of byUid) this.nudgeRows.set(uid, { at: now, rows: list });
+            out.push(...rows);
+        }
+        return out;
+    }
 }

@@ -1,4 +1,8 @@
 import { Request, Response } from 'express';
+import { isRailMode, RAIL_LINE } from '../models/railStation';
+import { NationalRailSelection } from '../services/nationalRailSelection';
+import { RAIL_OFF_BODY, RailSwitch } from '../services/nationalRail/railSwitch';
+import { RailStationService } from '../services/railStationService';
 import { db } from '../config/firebase';
 import { TflApiClient } from '../client/TflApiClient';
 import { formatDestination } from '../utils/formatters';
@@ -12,6 +16,9 @@ import { nowMs, toIso, toEpochMs } from '../utils/timestamps';
 import { encodeRouteForFirestore, decodeRouteFromFirestore } from '../utils/routeEncoding';
 import { viaKeyOf, canonicalToken } from '../utils/viaKey';
 import { RouteRefreshService, buildRouteFromTfl, fetchSequences, boardingIndex, URGENT_MIN_AGE_MS } from '../services/routeRefreshService';
+
+/** Before this worker has loaded its rail stations: "try again", as resolve and search answer then. */
+const RAIL_NOT_READY_BODY = Object.freeze({ error: 'Station cache not ready', message: 'Cannot list National Rail lines yet. Retry shortly.' });
 
 /** One stop on a route sequence, carrying the naptan id alongside the display
  *  name. The id is what clients MATCH on (a prediction's destination naptan);
@@ -380,6 +387,14 @@ export class LineController {
         try {
             const mode = req.params.mode;
             const station = req.query.station as string;
+            // National Rail: one line, and never the "every line" fallback below.
+            // Before this worker has its rail stations, "try again", not an
+            // empty list a client would keep as "no lines" (code review, 2026-12-22).
+            if (isRailMode(mode)) {
+                if (!RailSwitch.on()) return res.status(503).json(RAIL_OFF_BODY);
+                if (!RailStationService.loaded()) return res.status(503).json(RAIL_NOT_READY_BODY);
+                return res.json(NationalRailSelection.lines(station));
+            }
             
             // --- Filter by specific Station if provided (Discovery Mode) ---
             // Aggregates lines from ALL stops in the same group (icsCode / stationNaptan),
@@ -562,6 +577,14 @@ export class LineController {
         try {
             const lineId = req.params.lineId;
             const { station, mode } = req.query as Record<string, string>;
+            // National Rail: one direction from the rail index. Must never reach
+            // the TfL cascade below, which would ask TfL for a line called
+            // "national-rail" and write the answer into `routes`.
+            if (isRailMode(mode) || lineId === RAIL_LINE) {
+                if (!RailSwitch.on()) return res.status(503).json(RAIL_OFF_BODY);
+                if (!RailStationService.loaded()) return res.status(503).json(RAIL_NOT_READY_BODY);
+                return res.json(NationalRailSelection.route(station));
+            }
             
             // Read cascade (see docs/DATA_CACHE_ARCHITECTURE.md):
             //   memory → SQLite (local slave) → Firestore (master) → TfL.

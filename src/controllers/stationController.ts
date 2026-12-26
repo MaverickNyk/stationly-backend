@@ -4,6 +4,14 @@ import { TflApiClient, UnknownStationError, TflUnavailableError } from '../clien
 import { SubscriptionService } from '../services/subscriptionService';
 import { Station, StationPredictionResponse, LinePredictions, DirectionPredictions } from '../models';
 import { DataCacheService } from '../services/dataCacheService';
+import { isRailMode, RailStation } from '../models/railStation';
+import { NationalRailSelection } from '../services/nationalRailSelection';
+import { RailBoardService, RailUnavailableError, RailUnknownStationError } from '../services/nationalRail/railBoardService';
+import { RailIndexTwins, RailStationService } from '../services/railStationService';
+import { RailInterchangeIndex, TflStop } from '../services/nationalRail/railInterchange';
+import { RailStationOperators } from '../services/nationalRail/railStationOperators';
+import { RailStationReach } from '../services/nationalRail/railStationReach';
+import { RAIL_OFF_BODY, RailSwitch, RailSwitchedOffError } from '../services/nationalRail/railSwitch';
 import { TFL_LINE_COLORS } from '../utils/tflUtils';
 import { getIconUrl } from '../utils/formatters';
 import { nowMs } from '../utils/timestamps';
@@ -13,12 +21,18 @@ import { StationStreamHub } from '../services/stationStreamHub';
 import { FeatureFlagService } from '../services/featureFlagService';
 import { StationStatusService } from '../services/stationStatusService';
 import { parseClientIdentity } from '../services/appReleaseService';
+import { optionalUid } from '../middleware/optionalUser';
 import { readNaptan, aliasDisplayName } from '../services/predictionSources/predictionUtils';
 
 /** Which rows to mark "Closed now". Costs nothing unless the caller has the feature and something is closed. */
-async function closedLabeller(req: Request, mode: string | undefined): Promise<(s: any, distance: string | undefined) => string | undefined> {
+async function closedLabeller(req: Request, res: Response, mode: string | undefined): Promise<(s: any, distance: string | undefined) => string | undefined> {
     const platform = parseClientIdentity(req.headers['x-stationly-client'] as string).platform;
-    const closed = FeatureFlagService.isOn('stationStatus.show', platform as any) ? await StationStatusService.closedIds() : new Set<string>();
+    // The caller's account counted, as every gate does (FEATURE_FLAGS.md, "Some
+    // people first"): a listed account sees "Closed now" here as on its boards.
+    const uid = await optionalUid(req);
+    res.set('Vary', 'Authorization');
+    if (uid) res.set('Cache-Control', 'private, no-cache');
+    const closed = FeatureFlagService.isOn('stationStatus.show', platform as any, process.env, uid) ? await StationStatusService.closedIds() : new Set<string>();
     if (closed.size === 0) return (_s, distance) => distance;
     const hubs = new Set([...closed].map(id => DataCacheService.getStationById(id)).filter(Boolean).map(s => DataCacheService.getHubId(s!)));
     return (s, distance) => {
@@ -29,6 +43,54 @@ async function closedLabeller(req: Request, mode: string | undefined): Promise<(
         const all = here.length > 0 && here.every(m => closed.has(m.naptanId || (m as any).id));
         return all ? ['Closed now', distance].filter(Boolean).join(' · ') : distance;
     };
+}
+
+/** TfL modes served at a TfL doc, for National Rail's "Also here". */
+const twinModes = (tflId: string): string[] =>
+    Object.keys(DataCacheService.getStationById(tflId)?.modes ?? {});
+
+/** TfL's stops as `RailInterchange` needs them: only built every few hours (`RailInterchangeIndex`). */
+const tflStops = (): TflStop[] => DataCacheService.getAllStations().map(t => ({
+    commonName: t.commonName, lat: t.lat, lon: t.lon, modes: Object.keys(t.modes ?? {}),
+    // What a saved board holds: the hub it was picked as, and the stop itself (boards from before hubs).
+    ids: [...new Set([DataCacheService.getHubId(t), t.naptanId].filter((id): id is string => typeof id === 'string' && id.length > 0))],
+}));
+
+/**
+ * The TfL ids at each National Rail station for the station list, worked out
+ * once a build of the TfL stops and of the stations (`RailInterchange.twinIds`).
+ */
+let railTwinsMemo: { key: string; map: Map<string, string[]> } | null = null;
+function railIndexTwins(): RailIndexTwins | undefined {
+    const interchange = RailInterchangeIndex.get(tflStops);
+    // TfL's stops not loaded yet (a worker starting): the plain list. Phones keep
+    // it for a week, so a half one (only the stations' own twins) would hide the
+    // Tube's for that long; the plain one is replaced as soon as it changes.
+    if (RailInterchangeIndex.builtSize() === 0) return undefined;
+    // Nor before the companies index is read (about 15 s after a start): every
+    // pair would be left out, and phones keep the list.
+    if (!RailStationOperators.indexLoaded()) return undefined;
+    const key = `${RailInterchangeIndex.builtKey()}|${RailStationService.versionKey()}|${RailStationOperators.indexStamp()}`;
+    if (railTwinsMemo?.key !== key) {
+        // Only where a company other than TfL's own calls (owner, 2026-12-26):
+        // Clapham High Street's trains are all London Overground, so "National
+        // Rail at Clapham High Street" would offer the Overground board again.
+        // A station whose companies are not known yet is left out until they are.
+        // Left out BEFORE pairing, so a stop at such a station can still pair with
+        // another within 500 m; and from the shared index only, so every worker
+        // gives the same list (one ETag).
+        const map = interchange.twinIds(RailStationService.all().filter(s => hasOwnRailCompany(RailStationOperators.indexed(s.id))));
+        railTwinsMemo = { key, map };
+    }
+    const map = railTwinsMemo.map;
+    return { key, of: id => map.get(id) };
+}
+
+/** TfL's own train companies: London Overground and the Elizabeth line. */
+const TFL_RAIL_COMPANIES = new Set(['LO', 'XR']);
+/** Whether a company other than TfL's own calls at a station, from its known companies. */
+export function hasOwnRailCompany(operators: string[]): boolean {
+    return operators.some(code => !TFL_RAIL_COMPANIES.has(code.toUpperCase()));
 }
 
 function formatDistance(meters: number): string {
@@ -73,6 +135,18 @@ export class StationController {
         const { station, mode, line, direction } = req.query as Record<string, string>;
         if (!station || !mode || !line || !direction) {
             return res.status(400).json({ error: "station, mode, line and direction are required" });
+        }
+        // National Rail: its own index, one fetchable id per station.
+        if (isRailMode(mode)) {
+            if (!RailSwitch.on()) return res.status(503).json(RAIL_OFF_BODY);
+            // An empty index is a backend still loading its stations, never "no
+            // such station": a worker that does not sync can be ready with none
+            // (code review, 2026-12-22). Every rail lookup answers 503 then.
+            if (!RailStationService.loaded()) {
+                return res.status(503).json({ error: "Station cache not ready", message: "Cannot resolve a stop yet. Retry shortly.", station });
+            }
+            const hit = NationalRailSelection.resolve(station);
+            return hit ? res.json(hit) : res.status(404).json({ error: "Station not found", message: `No National Rail station '${station}'.`, station });
         }
         // Refuse to answer from an unloaded cache.
         //
@@ -135,6 +209,93 @@ export class StationController {
     }
 
     /**
+     * The train companies that serve a National Rail station: all of them, not
+     * only those on its board right now, for the station's "Companies" choice
+     * (RailStationOperators says where the list comes from). Not @swagger: an
+     * app endpoint. `{ id, operators: ["GN", "GR", ...] }`.
+     */
+    static async getStationOperators(req: Request, res: Response) {
+        const naptanId = String(req.params.naptanId || '').trim().toUpperCase();
+        if (!RailBoardService.isRailId(naptanId)) {
+            return res.status(400).json({ error: "Not a National Rail station", naptanId });
+        }
+        if (!RailSwitch.on()) return res.status(503).json(RAIL_OFF_BODY);
+        if (!RailStationService.loaded()) {
+            return res.status(503).json({ error: "Station cache not ready", message: "Retry shortly.", naptanId });
+        }
+        // Caught here: Express 4 drops a rejected handler, and an unhandled
+        // rejection ends the worker (backend code review, 2026-12-25).
+        try {
+            const station = RailStationService.get(naptanId);
+            if (!station) return res.status(404).json({ error: "Station not found", message: `No National Rail station '${naptanId}'.`, naptanId });
+            const operators = await RailStationOperators.list(station.id, station.crs);
+            res.set('Cache-Control', 'private, max-age=600');
+            return res.json({ id: station.id, operators });
+        } catch (error) {
+            console.error('Error reading rail station operators:', error);
+            return res.status(500).json({ error: "Could not read the station's operators", naptanId });
+        }
+    }
+
+    /**
+     * Every National Rail station's place (RailStationService.index), for the
+     * home banner's nearby stations: the phone works out the nearest itself, so
+     * no location is sent. The same for everyone, cached a day; Express answers
+     * a matching If-None-Match with 304. Not @swagger: an app endpoint.
+     */
+    static getRailIndex(req: Request, res: Response) {
+        if (!RailSwitch.on()) return res.status(503).json(RAIL_OFF_BODY);
+        if (!RailStationService.loaded()) {
+            return res.status(503).json({ error: "Station cache not ready", message: "Retry shortly." });
+        }
+        res.set('Cache-Control', 'public, max-age=86400');
+        return res.json(RailStationService.index(railIndexTwins()));
+    }
+
+    /**
+     * Where a National Rail station's trains go directly, learned over weeks
+     * rather than read off the board of the moment (RailStationReach), for the
+     * "Where are you going?" step. `confident` says whether a station missing
+     * from `to` can be called "no direct trains". Not @swagger: an app endpoint.
+     * `{ id, to: ["9100...", ...], confident, days }`.
+     */
+    static async getStationReach(req: Request, res: Response) {
+        const naptanId = String(req.params.naptanId || '').trim().toUpperCase();
+        if (!RailBoardService.isRailId(naptanId)) {
+            return res.status(400).json({ error: "Not a National Rail station", naptanId });
+        }
+        if (!RailSwitch.on()) return res.status(503).json(RAIL_OFF_BODY);
+        if (!RailStationService.loaded()) {
+            return res.status(503).json({ error: "Station cache not ready", message: "Retry shortly.", naptanId });
+        }
+        try {
+            const station = RailStationService.get(naptanId);
+            if (!station) return res.status(404).json({ error: "Station not found", message: `No National Rail station '${naptanId}'.`, naptanId });
+            // The board of the moment first (shared with the app's own request for
+            // it, so no extra call), so a station opened for the first time already
+            // knows its next few hours. A failed board still answers what is learned.
+            try { await RailBoardService.board(station.id); } catch { /* learned only */ }
+            const reach = await RailStationReach.get(station.id);
+            // The suggestions, as search shows a station (its code, the Tube, an
+            // airport, how far), big stations to change at first (owner,
+            // 2026-12-25). Ranked from the thirty places the most trains go, not
+            // only the busiest twelve, so a big junction fewer trains reach still shows.
+            const sizes = await RailStationReach.reachSizes(NationalRailSelection.suggestionPool(station.id, reach.weights));
+            const top = NationalRailSelection.suggestions(station, reach.weights, twinModes, {
+                operatorsOf: id => RailStationOperators.cached(id),
+                modesNear: (st: RailStation) => RailInterchangeIndex.get(tflStops).modesNear(st),
+                reachSizeOf: id => sizes[id],
+            });
+            res.set('Cache-Control', 'private, max-age=600');
+            return res.json({ id: station.id, crs: station.crs, ...reach, top });
+        } catch (error) {
+            // Express 4 drops a rejected handler, and an unhandled rejection ends the worker.
+            console.error('Error reading rail station reach:', error);
+            return res.status(500).json({ error: "Could not read where the station's trains go", naptanId });
+        }
+    }
+
+    /**
      * @swagger
      * /stations/predictions/{naptanId}:
      *   get:
@@ -156,6 +317,23 @@ export class StationController {
                 return res.status(404).json({
                     error: "Station not found",
                     message: `TfL does not recognise naptanId '${naptanId}'.`,
+                    naptanId,
+                });
+            }
+            if (error instanceof RailSwitchedOffError) {
+                return res.status(503).json({ ...RAIL_OFF_BODY, naptanId });
+            }
+            if (error instanceof RailUnknownStationError) {
+                return res.status(404).json({
+                    error: "Station not found",
+                    message: `No National Rail station '${naptanId}'.`,
+                    naptanId,
+                });
+            }
+            if (error instanceof RailUnavailableError) {
+                return res.status(503).json({
+                    error: "Upstream unavailable",
+                    message: "Could not reach National Rail for this station. Please retry shortly.",
                     naptanId,
                 });
             }
@@ -181,6 +359,10 @@ export class StationController {
      * prefetch and a concurrent REST request collapse into ONE TfL call.
      */
     static async fetchPredictions(naptanId: string, skipRefresh = false): Promise<StationPredictionResponse> {
+        // National Rail first: a `9100…` id is always rail and must never reach
+        // the TfL tiers below (RailBoardService explains why).
+        if (RailBoardService.isRailId(naptanId)) return RailBoardService.board(naptanId, skipRefresh);
+
         // Tier -1 — a HUB id is not a stop, and must not be answered as one.
         //
         // Clients key a saved board on the StopArea (`490G…`), so a hub id can
@@ -407,12 +589,39 @@ export class StationController {
     static async searchStations(req: Request, res: Response) {
         const { searchKey, lat, lon, mode } = req.query;
         const modeFilter = mode ? String(mode) : undefined;
-        const label = await closedLabeller(req, modeFilter);
+        // National Rail is a separate provider (CONTRACT.md §3.2): dispatched
+        // before any TfL search, so neither side can see the other's stations.
+        if (isRailMode(modeFilter)) {
+            if (!RailSwitch.on()) return res.status(503).json(RAIL_OFF_BODY);
+            // Not "no stations near you": not loaded yet (resolve above).
+            if (!RailStationService.loaded()) {
+                return res.status(503).json({ error: "Station cache not ready", message: "Cannot search stations yet. Retry shortly." });
+            }
+            try {
+                const rows = NationalRailSelection.search(req.query, twinModes, {
+                    operatorsOf: id => RailStationOperators.cached(id),
+                    modesNear: st => RailInterchangeIndex.get(tflStops).modesNear(st),
+                    // Ranked with the sizes already read; the first results' sizes are
+                    // read in the background (once a day each), so the next letter typed
+                    // ranks with them too. Never waits on a read.
+                    reachSizeOf: id => RailStationReach.cachedSize(id),
+                });
+                if (req.query.searchKey) void RailStationReach.reachSizes(rows.slice(0, 12).map(r => r.id)).catch(() => undefined);
+                return res.json(rows);
+            } catch (error) {
+                console.error('Error searching rail stations:', error);
+                return res.status(500).json([]);
+            }
+        }
 
         try {
+            const label = await closedLabeller(req, res, modeFilter);
             // ── Text search ────────────────────────────────────────────────────────
             if (searchKey && !String(searchKey).includes('{')) {
-                let stations: any[] = DataCacheService.searchStationsByQuery(String(searchKey));
+                let stations: any[] = DataCacheService.searchStationsByQuery(
+                    String(searchKey),
+                    modeFilter ? (s => DataCacheService.stationServesMode(s, modeFilter)) : undefined,
+                );
 
                 // Apply mode filter so e.g. bus mode doesn't return tube stations
                 if (modeFilter) {
@@ -434,15 +643,20 @@ export class StationController {
                 // Attach distances if caller supplied a location, then sort nearest-first
                 const userLat = lat !== undefined ? Number(lat) : NaN;
                 const userLon = lon !== undefined ? Number(lon) : NaN;
+                // How well each matches first (the station named before one that
+                // only contains the letters), then nearest, or A to Z.
+                const tier = new Map<any, number>(stations.map(s => [s, DataCacheService.matchTier(s, String(searchKey))]));
+                const byTier = (a: any, b: any) => (tier.get(a) ?? 3) - (tier.get(b) ?? 3);
                 if (!isNaN(userLat) && !isNaN(userLon)) {
-                    stations = stations.map(s =>
-                        s.lat && s.lon
-                            ? { ...s, distance: DataCacheService.haversineMeters(userLat, userLon, s.lat, s.lon) }
-                            : s
-                    );
-                    stations.sort((a, b) => (a.distance ?? 999999) - (b.distance ?? 999999));
+                    stations = stations.map(s => {
+                        if (!(s.lat && s.lon)) return s;
+                        const withDistance = { ...s, distance: DataCacheService.haversineMeters(userLat, userLon, s.lat, s.lon) };
+                        tier.set(withDistance, tier.get(s) ?? 2);
+                        return withDistance;
+                    });
+                    stations.sort((a, b) => byTier(a, b) || (a.distance ?? 999999) - (b.distance ?? 999999));
                 } else {
-                    stations.sort((a, b) => (a.commonName || '').localeCompare(b.commonName || ''));
+                    stations.sort((a, b) => byTier(a, b) || (a.commonName || '').localeCompare(b.commonName || ''));
                 }
 
                 const grouped = DataCacheService.groupStations(stations);

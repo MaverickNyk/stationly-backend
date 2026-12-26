@@ -15,7 +15,9 @@
    "multiNaptanStations": 36,
    "withoutCoords": 9,
    "unmatched": 24
-  }
+  },
+  "refreshed": "2026-12-26",
+  "refreshedFrom": "NaPTAN area 910 XML (DfT access-nodes API)"
  },
  "stations": [
   {
@@ -2723,6 +2725,17 @@
    "lon": -4.224374
   },
   {
+   "naptanId": "9100BLGRY",
+   "tiploc": "BLGRY",
+   "crs": "BGY",
+   "name": "Balgray Rail Station",
+   "shortName": "Balgray",
+   "locality": "Balgray",
+   "country": "scotland",
+   "lat": 55.787299,
+   "lon": -4.381326
+  },
+  {
    "naptanId": "9100BLIEURD",
    "tiploc": "BLIEURD",
    "crs": "BEU",
@@ -4636,6 +4649,17 @@
    "lon": -0.385321
   },
   {
+   "naptanId": "9100BUTETWN",
+   "tiploc": "BUTETWN",
+   "crs": "BUN",
+   "name": "Butetown Rail Station",
+   "shortName": "Butetown",
+   "locality": "Butetown",
+   "country": "wales",
+   "lat": 51.47304,
+   "lon": -3.170684
+  },
+  {
    "naptanId": "9100BUXTON",
    "tiploc": "BUXTON",
    "crs": "BUX",
@@ -4667,6 +4691,17 @@
    "country": "england",
    "lat": 50.990013,
    "lon": 0.131439
+  },
+  {
+   "naptanId": "9100BYBEB",
+   "tiploc": "BYBEB",
+   "crs": "BLI",
+   "name": "Blyth Bebside Rail Station",
+   "shortName": "Blyth Bebside",
+   "locality": "Blyth Bebside",
+   "country": "england",
+   "lat": 55.12486,
+   "lon": -1.55711
   },
   {
    "naptanId": "9100BYFLANH",
@@ -18350,6 +18385,17 @@
    "lon": -2.730742
   },
   {
+   "naptanId": "9100NBRLPK",
+   "tiploc": "NBRLPK",
+   "crs": "NOP",
+   "name": "Northumberland Park (Tyne & Wear) Rail Station",
+   "shortName": "Northumberland Park (Tyne & Wear)",
+   "locality": "Northumberland Park (Tyne & Wear)",
+   "country": "england",
+   "lat": 55.033251,
+   "lon": -1.520037
+  },
+  {
    "naptanId": "9100NBRWGE",
    "tiploc": "NBRWGE",
    "crs": "NBE",
@@ -18810,6 +18856,17 @@
    "country": "england",
    "lat": 52.627154,
    "lon": 1.30682
+  },
+  {
+   "naptanId": "9100NRHFILT",
+   "tiploc": "NRHFILT",
+   "crs": "BBZ",
+   "name": "Bristol Brabazon Rail Station",
+   "shortName": "Bristol Brabazon",
+   "locality": "Bristol Brabazon",
+   "country": "england",
+   "lat": 51.517582,
+   "lon": -2.5803706
   },
   {
    "naptanId": "9100NRMNSBY",
@@ -19305,6 +19362,17 @@
    "country": "england",
    "lat": 51.151512,
    "lon": -0.336014
+  },
+  {
+   "naptanId": "9100OKHMPIC",
+   "tiploc": "OKHMPIC",
+   "crs": "OKI",
+   "name": "Okehampton Interchange Rail Station",
+   "shortName": "Okehampton Interchange",
+   "locality": "Okehampton Interchange",
+   "country": "england",
+   "lat": 50.743464,
+   "lon": -3.975926
   },
   {
    "naptanId": "9100OKHMPTN",

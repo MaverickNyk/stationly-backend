@@ -33,6 +33,8 @@ yarn-error.log*
 !src/data/nationalRail/*.json
 # National Rail wireframe canvas layout (design doc, not a secret).
 !docs/national-rail/wireframes/canvas.json
+# National Rail test fixtures and golden files (constructed LDBWS boards, no secrets).
+!src/tests/fixtures/nationalRail/*.json
 serviceAccountKey.json
 test-key.json
 *.pem

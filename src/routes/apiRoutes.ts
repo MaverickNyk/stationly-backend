@@ -87,6 +87,11 @@ router.get('/stations/resolve', StationController.resolveStation);
 // What the Syncer last told us, from memory, as /lines/status is.
 router.get('/stations/status', StationController.getStationStatus);
 router.get('/stations/predictions/:naptanId', StationController.getStationPredictions);
+// National Rail: every train company that serves the station (its Companies choice).
+router.get('/stations/operators/:naptanId', StationController.getStationOperators);
+router.get('/stations/reach/:naptanId', StationController.getStationReach);
+// Every National Rail station's place, for the home banner's nearby stations (no location sent).
+router.get('/stations/rail-index', StationController.getRailIndex);
 
 // --- DEVELOPER/INTERNAL ROUTES ---
 router.get(

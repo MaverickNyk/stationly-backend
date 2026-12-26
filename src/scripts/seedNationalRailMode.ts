@@ -39,15 +39,17 @@ const TINT = '#1D3E89';
 const ICON_PATH = path.join(__dirname, '..', '..', 'public', 'icons', 'national-rail.png');
 
 // The official National Rail "double arrow" (the BR Double Arrow, a registered
-// trade mark of the Secretary of State for Transport) — two red stroked paths
-// (zig-zag arrows + two parallel rails), reproduced from the Wikimedia SVG, on a
-// white rounded badge at 256×256 (4× the client's display size for crispness).
+// trade mark of the Secretary of State for Transport): two red stroked paths
+// (zig-zag arrows + two parallel rails), reproduced from the Wikimedia SVG. Full
+// width on nothing, like the TfL roundels beside it: on the white badge it had at
+// first it was a white box on every dark board, with a small arrow inside.
 const NR_RED = '#ED1C24';
+const SIZE = 256;
+const SCALE = SIZE / 62;
 const ICON_SVG = `
-<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
-  <rect width="256" height="256" rx="56" fill="#FFFFFF"/>
+<svg xmlns="http://www.w3.org/2000/svg" width="${SIZE}" height="${SIZE}" viewBox="0 0 ${SIZE} ${SIZE}">
   <clipPath id="nr"><rect x="0" y="0" width="62" height="39"/></clipPath>
-  <g transform="translate(38,71.4) scale(2.903)">
+  <g transform="translate(0,${(SIZE - 39 * SCALE) / 2}) scale(${SCALE})">
     <g clip-path="url(#nr)" fill="none" stroke="${NR_RED}" stroke-width="8.9" stroke-miterlimit="10">
       <path d="M1,-8.9 46,12.4 16,26.6 61,47.9"/>
       <path d="M0,12.4H62m0,14.2H0"/>

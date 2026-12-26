@@ -3,6 +3,7 @@ import { AdminAuthMiddleware } from './adminAuthMiddleware';
 import { NotificationController } from './notificationController';
 import { NOTIFICATION_POLICY_KEYS, NotificationPolicyService } from '../services/notificationPolicyService';
 import { FeatureFlagService } from '../services/featureFlagService';
+import { RailBannerService } from '../services/railBannerService';
 import { StationStatusService } from '../services/stationStatusService';
 import { AdminUserController } from './adminUserController';
 import { AdminDataController } from './adminDataController';
@@ -88,21 +89,59 @@ adminRouter.put('/notifications/policy', async (req, res) => {
     return res.json({ ok: true, pushed });
 });
 
+// GET /admin/rail-banner
+//   The National Rail banner's policy: when, how long, for whom, where, and its
+//   words. Each value, where it came from (live, env or default), and what it accepts.
+//   Who sees it at all is still the flag nationalRail.banner (below).
+adminRouter.get('/rail-banner', (_req, res) => res.json({ keys: RailBannerService.describe() }));
+
+// PUT /admin/rail-banner
+//   { set: { "rail.banner.until": "2027-05-01", "rail.banner.percent": "50", "rail.banner.from": null }, reason, by?, push? }
+//   Live, no deploy or restart. null removes a live value. All or nothing.
+//   `push: true` also tells phones to refetch, so it changes on them within minutes.
+adminRouter.put('/rail-banner', async (req, res) => {
+    const edit = {
+        set: (req.body?.set ?? {}) as Record<string, string | null>,
+        reason: String(req.body?.reason ?? ''),
+        by: String(req.body?.by ?? 'admin').slice(0, 80),
+    };
+    const errors = RailBannerService.editErrors(edit);
+    if (errors.length) return res.status(400).json({ ok: false, errors });
+    try {
+        await RailBannerService.applyEdit(edit);
+        console.log(`RAIL_BANNER: ${Object.keys(edit.set).join(', ')} changed by ${edit.by}`);
+    } catch (e: any) {
+        return res.status(500).json({ ok: false, errors: [e?.message ?? 'save failed'] });
+    }
+    let pushed: string | null = null;
+    if (req.body?.push === true) {
+        try { pushed = await NotificationPolicyService.pushConfigRefresh(`rail banner: ${edit.reason}`); }
+        catch (e: any) { console.warn('RAIL_BANNER: refresh push failed', e?.message); }
+    }
+    return res.json({ ok: true, pushed });
+});
+
 // GET /admin/flags
 //   Every feature flag: what it does, where it is on, and what says so.
 adminRouter.get('/flags', (_req, res) => res.json({ flags: FeatureFlagService.describe() }));
 
 // PUT /admin/flags
 //   { set: { "stationStatus.show": true, "x.show": { "android": false }, "y": null }, reason, by?, push? }
+//   { users: { "nationalRail.enabled": { add: ["<uid>"], remove: ["<uid>"] } }, reason }
+//   { percent: { "nationalRail.mode": 10 }, reason }
 //   Live in seconds, no deploy. null removes the override. All or nothing.
+//   `users`: the accounts an app flag is on for before everyone (docs/FEATURE_FLAGS.md).
+//   `percent`: the share of accounts (0 to 100) an app flag is on for before everyone.
 //   `push: true` also tells phones to refetch; app flags only.
 adminRouter.put('/flags', async (req, res) => {
-    const edit = { set: req.body?.set, reason: req.body?.reason, by: String(req.body?.by ?? 'admin').slice(0, 80) };
+    const edit = { set: req.body?.set, users: req.body?.users, percent: req.body?.percent, reason: req.body?.reason, by: String(req.body?.by ?? 'admin').slice(0, 80) };
     const errors = FeatureFlagService.editErrors(edit);
     if (errors.length) return res.status(400).json({ ok: false, errors });
     try {
         await FeatureFlagService.applyEdit(edit);
-        console.log(`FLAGS: ${JSON.stringify(edit.set).slice(0, 300)} by ${edit.by}`);
+        const counts = Object.entries(edit.users ?? {}).map(([k, c]: [string, any]) => `${k} +${c?.add?.length ?? 0}/-${c?.remove?.length ?? 0}`);
+        const shares = Object.entries(edit.percent ?? {}).map(([k, v]) => `${k} ${v ?? 0}%`);
+        console.log(`FLAGS: ${JSON.stringify(edit.set ?? {}).slice(0, 300)}${counts.length ? ` users ${counts.join(', ')}` : ''}${shares.length ? ` share ${shares.join(', ')}` : ''} by ${edit.by}`);
     } catch (e: any) {
         return res.status(500).json({ ok: false, errors: [e?.message ?? 'save failed'] });
     }

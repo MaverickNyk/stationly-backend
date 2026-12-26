@@ -36,6 +36,7 @@ import { Server as HttpServer } from 'http';
 import path from 'path';
 import { WebSocket, WebSocketServer } from 'ws';
 import { StationController } from './controllers/stationController';
+import { RailBoardService } from './services/nationalRail/railBoardService';
 import { LineController } from './controllers/lineController';
 import { DataCacheService } from './services/dataCacheService';
 import { StationStreamHub } from './services/stationStreamHub';
@@ -55,6 +56,13 @@ const DIST = path.join(process.cwd(), 'web-temp', 'dist');
  *  `isValidNaptan` in the web app, which guards the display side. */
 const NAPTAN = /^[0-9]{3}[A-Za-z0-9]{3,20}$/;
 
+/**
+ * A station the café board can show: a TfL one. A National Rail id would reach
+ * `RailBoardService`, and each cold one costs National Rail calls from a route
+ * with no key and no rate limit (code review, 2026-12-22).
+ */
+const kioskStation = (naptanId: string): boolean => NAPTAN.test(naptanId) && !RailBoardService.isRailId(naptanId);
+
 export function mountTemporaryWebApp(app: Express): void {
     // ── the BFF ──────────────────────────────────────────────────────────
     //
@@ -64,7 +72,7 @@ export function mountTemporaryWebApp(app: Express): void {
     app.get(`${MOUNT}-api/snapshot/:naptanId`, async (req: Request, res: Response) => {
         const { naptanId } = req.params;
 
-        if (!NAPTAN.test(naptanId)) {
+        if (!kioskStation(naptanId)) {
             res.status(400).json({ error: 'Bad station id' });
             return;
         }
@@ -260,7 +268,7 @@ export function attachTemporaryKioskStream(server: HttpServer, path = '/kiosk-st
         }
 
         const naptanId = (url.searchParams.get('station') || '').trim();
-        if (!NAPTAN.test(naptanId)) {
+        if (!kioskStation(naptanId)) {
             socket.destroy();
             return;
         }

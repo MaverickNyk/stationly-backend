@@ -1,0 +1,24 @@
+{
+ "_note": "NaPTAN area 910 stops that are not National Rail stations: refreshRailStations.ts leaves them out. Checked 2026-12-26 against National Rail's live service (LDBWS).",
+ "stops": {
+  "9100SWNACFC": "heritage (Swanage Railway)",
+  "9100AIRP": "Tyne and Wear Metro stop",
+  "9100BSAUWEA": "heritage (Weardale Railway); Bishop Auckland is BIA already",
+  "9100BSPSLYD": "heritage (West Somerset Railway)",
+  "9100FROSTLY": "heritage (Weardale Railway)",
+  "9100IBMM": "closed (IBM halt, 2018)",
+  "9100PRTHHBR": "heritage (Ffestiniog Railway); National Rail lists it as a bus link",
+  "9100REDCBSC": "closed (British Steel Redcar, 2019)",
+  "9100RTFDLL": "platforms of Retford (RET); National Rail does not know REL",
+  "9100SAMPCRT": "no National Rail trains (Dartmoor Railway)",
+  "9100SESABUS": "a bus stop",
+  "9100SHPE": "heritage (Weardale Railway)",
+  "9100SSEACLE": "hovercraft terminal; National Rail lists it as a bus link",
+  "9100TANY": "heritage (Ffestiniog Railway); National Rail lists it as a bus link",
+  "9100WOLSHAM": "heritage (Weardale Railway)",
+  "9100ZZTYALS": "heritage (South Tynedale Railway), made-up code ZZT",
+  "9100ZZTYKKH": "heritage (South Tynedale Railway), made-up code ZZT",
+  "9100ZZTYLIN": "heritage (South Tynedale Railway), made-up code ZZT",
+  "9100ZZTYSGY": "heritage (South Tynedale Railway), no code"
+ }
+}

@@ -1,3 +1,4 @@
+import { optionalUid } from '../middleware/optionalUser';
 import { Request, Response } from 'express';
 import { SduiService } from '../services/sduiService';
 import { RefreshPolicyService } from '../services/refreshPolicyService';
@@ -81,8 +82,12 @@ export class SduiController {
         res.json(SduiService.getSelectionLayout(track));
     }
 
-    static getAboutLayout(req: Request, res: Response) {
-        res.json(SduiService.getAboutLayout());
+    static async getAboutLayout(req: Request, res: Response) {
+        // Names National Rail for whoever is offered it, their account included.
+        const uid = await optionalUid(req);
+        res.set('Vary', 'Authorization');
+        if (uid) res.set('Cache-Control', 'private, no-cache');
+        res.json(SduiService.getAboutLayout(req.headers['x-stationly-client'] as string | undefined, uid));
     }
 
     /**
@@ -112,10 +117,21 @@ export class SduiController {
         res.json(SduiService.getHomeAnnouncement());
     }
 
-    static getHomeConfig(req: Request, res: Response) {
+    static async getHomeConfig(req: Request, res: Response) {
         const client = parseClientIdentity(req.headers['x-stationly-client'] as string);
         const platform = (req.query.platform as string) || client.platform;
-        res.json(SduiService.getHomeConfig(platform));
+        // A signed-in app sends its token, so the flags on for its account
+        // first come back on (`FeatureFlagService`, `flag._for`). Never fails
+        // for a bad token: that caller gets everyone's config.
+        const uid = await optionalUid(req);
+        res.set('Vary', 'Authorization');
+        if (uid) res.set('Cache-Control', 'private, no-cache');
+        try {
+            res.json(SduiService.getHomeConfig(platform, req.headers['x-stationly-client'] as string | undefined, uid));
+        } catch (e: any) {
+            console.error('SDUI: home-config failed', e?.message);
+            res.status(500).json({ error: 'home-config unavailable' });
+        }
     }
 
     /**

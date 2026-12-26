@@ -76,6 +76,13 @@ jobs:
           # keeps .env.defaults' false; set the repository secret to `true` to
           # offer support in Android 2.0+. Older clients never read it.
           SUPPORT_MONEY_ANDROID_ENABLED: ${{ secrets.SUPPORT_MONEY_ANDROID_ENABLED }}
+          # National Rail (docs/national-rail/OPERATIONS.md). Unset: no key (the
+          # backend fetches no rail board itself) and the version floor stays
+          # 999, so no build is offered rail whatever the flags say. The
+          # nationalRail.* flags themselves live in Firestore, not here.
+          NATIONALRAIL_LIVE_API_KEY: ${{ secrets.NATIONALRAIL_LIVE_API_KEY }}
+          NATIONALRAIL_MIN_VERSION_IOS: ${{ secrets.NATIONALRAIL_MIN_VERSION_IOS }}
+          NATIONALRAIL_MIN_VERSION_ANDROID: ${{ secrets.NATIONALRAIL_MIN_VERSION_ANDROID }}
         run: |
           cp .env.defaults .env.prod
           while IFS='=' read -r key value || [[ -n "$key" ]]; do

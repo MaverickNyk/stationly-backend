@@ -24,11 +24,14 @@ export function getIconPath(modeName?: string): string | null {
 }
 
 /**
- * Human-readable mode labels (e.g., 'elizabeth-line' -> 'Elizabeth Line')
+ * Human-readable mode labels (e.g., 'river-bus' -> 'River Bus').
  */
 export function formatModeLabel(modeName?: string): string {
     if (!modeName) return "";
     if (modeName.toLowerCase() === 'dlr') return 'DLR'; // Initials, not a word.
+    // TfL's own spelling, as every board writes it (UX review round 3: the mode
+    // tile and "New Elizabeth Line board" read this label).
+    if (modeName.toLowerCase() === 'elizabeth-line') return 'Elizabeth line';
     return modeName
         .split('-')
         .map(word => word.charAt(0).toUpperCase() + word.slice(1))

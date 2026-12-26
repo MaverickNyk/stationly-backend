@@ -1,3 +1,9 @@
+import { RailOperatorsController } from './controllers/railOperatorsController';
+import { RailStationOperators, railLearningOn } from './services/nationalRail/railStationOperators';
+import { RailLearningReplica } from './services/nationalRail/railLearningReplica';
+import { RailStationReach } from './services/nationalRail/railStationReach';
+import { RailLearnRound } from './services/nationalRail/railLearnRound';
+import { RailSwitch } from './services/nationalRail/railSwitch';
 import express from 'express';
 import http from 'http';
 import cors from 'cors';
@@ -14,6 +20,7 @@ import { DirectionSignService } from './services/directionSignService';
 import { RouteRefreshService } from './services/routeRefreshService';
 import { isLeaderWorker } from './admin/adminMirror';
 import { NotificationPolicyService } from './services/notificationPolicyService';
+import { RailBannerService } from './services/railBannerService';
 import { LineController } from './controllers/lineController';
 import { LineAlertService } from './services/lineAlertService';
 import { DataCacheService } from './services/dataCacheService';
@@ -26,6 +33,7 @@ import { StripeWebhookController } from './controllers/stripeWebhookController';
 import { SupportMoneyReturnController } from './controllers/supportMoneyReturnController';
 import { SupportMoneyController } from './controllers/supportMoneyController';
 import { WebStatusController } from './controllers/webStatusController';
+import { WebRailController } from './controllers/webRailController';
 import { SupportReceiptService } from './services/supportReceipt/supportReceiptService';
 import { attachStationStream } from './services/stationStreamServer';
 import { StationStreamHub } from './services/stationStreamHub';
@@ -609,11 +617,15 @@ app.get('/api/v1/support-money/return', SupportMoneyReturnController.render);
 // Payment Links). Read-only and cacheable, so it sits outside the API-key gate
 // like the waitlist POST.
 app.get('/api/v1/support-money/web', RateLimitMiddleware.sdui, SupportMoneyController.getWebConfig);
+// Public — train companies with their logos (SDUI for every client); see RailOperatorsController.
+app.get('/api/v1/rail/operators', RateLimitMiddleware.sdui, RailOperatorsController.get);
 // Public — live line status and TfL strike updates for stationly.co.uk (/status/ and /strikes/).
 // Read-only and cached in memory, so browsers fetch them without an X-Stationly-Key.
 app.get('/api/v1/web/lines/status', RateLimitMiddleware.web, WebStatusController.getLineStatuses);
 app.get('/api/v1/web/bus/status', RateLimitMiddleware.web, WebStatusController.getBusStatuses);
 app.get('/api/v1/web/strikes', RateLimitMiddleware.web, WebStatusController.getStrikes);
+// Public: live departures for the website's station pages, never a Darwin call per view (WebRailService).
+app.get('/api/v1/web/rail/:crs', RateLimitMiddleware.web, WebRailController.getBoard);
 
 // Admin routes — mounted BEFORE `apiRoutes` so they bypass the
 // client `X-Stationly-Key` middleware that apiRoutes installs at
@@ -678,7 +690,18 @@ server.listen(port, () => {
     console.log(`\n--- [STATIONLY UNIFIED BACKEND LIVE] ---`);
     DataCacheService.initialize();
     NotificationPolicyService.start();
+    RailBannerService.start();
     FeatureFlagService.start();
+    // Train companies seen at each rail station, from every board stored.
+    // Learning from boards on staging only; production reads what was copied.
+    RailStationOperators.learning = RailStationReach.learning = railLearningOn();
+    console.log(`RAIL_LEARNING: ${RailStationOperators.learning ? 'on' : 'off (reads only)'}`);
+    // Not learning: the stores read the copy held in memory and SQLite, never Firestore per request.
+    if (!RailStationOperators.learning) RailLearningReplica.install();
+    RailStationOperators.start();
+    RailStationOperators.startIndex(() => RailSwitch.on());
+    RailStationReach.start();
+    RailLearnRound.start();
     // Direction names from each station's own platform signs (leader surveys).
     DirectionSignService.start(isLeaderWorker());
     // Rebuild stale bus routes from TfL (leader only). See RouteRefreshService.
@@ -721,6 +744,8 @@ for (const signal of ['SIGINT', 'SIGTERM'] as const) {
         // Sockets are closed by the line above; this just clears line routing
         // state so nothing survives into a reload.
         LineStatusStreamHub.closeAll();
+        // What learning holds in memory (destination counts wait up to an hour), best effort in the time left.
+        if (RailStationOperators.learning) { void RailStationOperators.flush(); void RailStationReach.flush(); }
         server.close(() => process.exit(0));
         // PM2's default kill_timeout is short; don't let a lingering socket
         // hold the process open past it.
