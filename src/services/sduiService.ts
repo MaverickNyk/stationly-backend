@@ -968,6 +968,13 @@ export class SduiService {
                 // to phones only every 15 (owner: "trains are not like TfL").
                 "board.rail.widgetStatusMaxAgeMs": "1500000", // 25 min
                 "board.rail.statusMaxAgeMs":       "1500000", // 25 min
+                // When a passed train leaves a rail board: the feed decides for
+                // this long after a sync, then the clock, this long after the
+                // train's time (app BoardPolicy.railFeedTrustMs and
+                // railStaleDepartedGraceMs). Served at the apps' own defaults, so
+                // nothing changes until tuned (StationlyUI PR #126 review).
+                "board.rail.feedTrustMs":          "150000", // 2.5 min
+                "board.rail.staleDepartedGraceMs": "120000", // 2 min
                 // National Rail's own "ago" ladder, for the same reason: TfL's 1 and 3
                 // minutes would show a healthy rail board grey, then red.
                 "board.rail.freshMs":              "900000",  // 15 min: amber → grey
