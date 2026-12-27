@@ -173,6 +173,18 @@ test('device lists are read once an hour, and six hours for an account with no i
     }
 });
 
+test('a dead widget token drops only the accounts that held it, not every account remembered (PR #208 review)', () => {
+    const svc = DevicePushService as any;
+    svc.nudgeRows.clear();
+    const now = Date.now();
+    svc.nudgeRows.set('u1', { at: now, rows: [{ uid: 'u1', widgetToken: 'dead' }] });
+    svc.nudgeRows.set('u2', { at: now, rows: [{ uid: 'u2', widgetToken: 'alive' }] });
+    svc.nudgeRows.set('u3', { at: now, rows: [] });
+    DevicePushService.forgetTokens(['dead']);
+    assert.deepStrictEqual([...svc.nudgeRows.keys()].sort(), ['u2', 'u3']);
+    svc.nudgeRows.clear();
+});
+
 (async () => {
     let failed = 0;
     for (const t of tests) {

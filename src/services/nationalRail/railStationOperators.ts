@@ -197,10 +197,14 @@ export class RailStationOperators {
     /** Records [codes] as seen at [at]; true when something new needs writing. */
     private static note(stationId: string, codes: string[], at: number): boolean {
         const known = this.known.get(stationId);
+        const indexed = this.index.get(stationId);
         const waiting = this.pending.get(stationId) ?? {};
         let added = false;
         for (const code of codes) {
-            const last = Math.max(known?.ops[code] ?? 0, waiting[code] ?? 0);
+            // The index too: after a restart `known` is empty while the index
+            // (read whole at start) has every station's dates, and every pair
+            // seen looked new and was written again within 30 s (PR #208 review, P1).
+            const last = Math.max(known?.ops[code] ?? 0, indexed?.[code] ?? 0, waiting[code] ?? 0);
             if (at - last < this.REFRESH_SEEN_MS) continue;
             waiting[code] = at;
             added = true;
@@ -215,19 +219,25 @@ export class RailStationOperators {
         (this.timer as any)?.unref?.();
     }
 
-    /** Writes what is waiting. A failed write is dropped: the next board seen brings it back. */
+    /**
+     * Writes what is waiting. A failed write is dropped and NOT counted as
+     * known, so the next board seen brings it back (as this said, but known was
+     * marked first, and a failed write was not tried again for 3 days: PR #208
+     * review).
+     */
     static async flush(): Promise<void> {
         const batch = [...this.pending];
         this.pending.clear();
         for (const [stationId, ops] of batch) {
-            const known = this.known.get(stationId) ?? { ops: {}, probedAt: 0, readAt: 0 };
-            for (const [code, at] of Object.entries(ops)) known.ops[code] = Math.max(known.ops[code] ?? 0, at);
-            this.known.set(stationId, known);
             try {
                 await this.store.merge(stationId, ops);
             } catch (e: any) {
                 console.warn(`RAIL_OPERATORS: could not save ${stationId}: ${e?.message ?? e}`);
+                continue;
             }
+            const known = this.known.get(stationId) ?? { ops: {}, probedAt: 0, readAt: 0 };
+            for (const [code, at] of Object.entries(ops)) known.ops[code] = Math.max(known.ops[code] ?? 0, at);
+            this.known.set(stationId, known);
         }
     }
 
@@ -261,17 +271,29 @@ export class RailStationOperators {
         const held = PredictionCache.peekFresh(stationId, RailBoardService.MAX_AGE_MS);
         if (held && this.learning) this.note(stationId, operatorCodesIn(held), now);
 
-        if (this.learning && now - known.probedAt > this.PROBE_EVERY_MS) {
+        if (this.learning && now - known.probedAt > this.PROBE_EVERY_MS && this.takeProbe(now)) {
             const { codes, answered } = await RailBoardService.operatorsAround(crs);
+            const retrySoon = now - this.PROBE_EVERY_MS + this.PROBE_RETRY_MS;
             // Asked and answered: not again today. Not asked: soon.
-            known.probedAt = answered > 0 ? now : now - this.PROBE_EVERY_MS + this.PROBE_RETRY_MS;
+            known.probedAt = answered > 0 ? now : retrySoon;
             this.note(stationId, codes, now);
             if (answered > 0) {
                 // What is waiting now is written with the look; anything a board
                 // adds during the write stays waiting for the next batch.
                 const writing = { ...(this.pending.get(stationId) ?? {}) };
                 try { await this.store.merge(stationId, writing, known.probedAt); }
-                catch (e: any) { console.warn(`RAIL_OPERATORS: could not save ${stationId}: ${e?.message ?? e}`); }
+                catch (e: any) {
+                    // Not saved: looked at again soon, and what was written stays
+                    // waiting (PR #208 review).
+                    console.warn(`RAIL_OPERATORS: could not save ${stationId}: ${e?.message ?? e}`);
+                    known.probedAt = retrySoon;
+                    if (this.pending.has(stationId)) this.schedule();
+                    const cutoff = now - this.KEEP_DAYS * 86_400_000;
+                    const kept = new Set<string>();
+                    for (const [code, at] of Object.entries(known.ops)) if (at >= cutoff) kept.add(code);
+                    for (const code of Object.keys(this.pending.get(stationId) ?? {})) kept.add(code);
+                    return [...kept].sort();
+                }
                 const waiting = this.pending.get(stationId);
                 for (const [code, at] of Object.entries(writing)) {
                     known.ops[code] = Math.max(known.ops[code] ?? 0, at);
@@ -366,6 +388,29 @@ export class RailStationOperators {
     static indexLoaded(): boolean { return this.indexReads > 0; }
 
     /**
+     * Looks (two National Rail calls each) a server may start an hour from the
+     * companies route (RAIL_OPERATORS_PROBES_PER_HOUR, default 60, 5 at once):
+     * on a learning server anyone with the app's key could ask for station
+     * after station (PR #208 review). Not taken: the look waits for a later ask.
+     */
+    private static probeTokens: number | null = null;
+    private static probeAt = 0;
+    private static takeProbe(now: number): boolean {
+        const raw = Number(process.env.RAIL_OPERATORS_PROBES_PER_HOUR ?? 60);
+        const perHour = Number.isFinite(raw) && raw >= 0 ? raw : 60;
+        if (perHour <= 0) return false;
+        const burst = Math.min(5, perHour);
+        if (this.probeTokens === null) { this.probeTokens = burst; this.probeAt = now; }
+        this.probeTokens = Math.min(burst, this.probeTokens + ((now - this.probeAt) / 3_600_000) * perHour);
+        this.probeAt = now;
+        if (this.probeTokens < 1) return false;
+        this.probeTokens -= 1;
+        return true;
+    }
+    /** How many stations the index holds. */
+    static indexSize(): number { return this.index.size; }
+
+    /**
      * The companies the shared index holds for [stationId]: the same on every
      * worker until the next read, unlike [cached], which adds what this worker
      * has seen since. For answers phones keep, such as the station list's pairs.
@@ -426,6 +471,8 @@ export class RailStationOperators {
 
     /** Tests only. */
     static reset(): void {
+        this.probeTokens = null;
+        this.probeAt = 0;
         this.known.clear();
         this.pending.clear();
         this.asking.clear();

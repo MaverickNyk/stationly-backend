@@ -157,7 +157,7 @@ export class RailInterchange {
      * (owner, 2026-12-26: "every train station within 500 m of a station
      * added"). Keyed by station id; stations with none are left out.
      */
-    twinIds(stations: Iterable<Pick<RailStation, 'id' | 'name' | 'shortName' | 'lat' | 'lon' | 'tflTwinIds'>>, radiusM: number = TWIN_RADIUS_M): Map<string, string[]> {
+    twinIds(stations: Iterable<Pick<RailStation, 'id' | 'name' | 'shortName' | 'lat' | 'lon' | 'tflTwinIds'>>, radiusM: number = twinRadiusM()): Map<string, string[]> {
         const best = new Map<string, { railId: string; reach: number; metres: number }>();
         const offer = (id: string, railId: string, reach: number, m: number) => {
             const held = best.get(id);
@@ -183,8 +183,15 @@ export class RailInterchange {
 const OWN_TWIN = 10_000;
 /** A stop near a station without sharing its name: below every match by name, nearest first. */
 const NEAR_ONLY = 1;
-/** How near a stop must be to pair with a station by place alone (RAIL_TWIN_RADIUS_M, at most 700). */
-export const TWIN_RADIUS_M = Math.min(700, Math.max(0, Number(process.env.RAIL_TWIN_RADIUS_M ?? 500) || 0));
+/**
+ * How near a stop must be to pair with a station by place alone
+ * (RAIL_TWIN_RADIUS_M, at most 700). Read when asked, not when the module
+ * loads: server.ts imports this before dotenv.config(), so an .env value was
+ * ignored (PR #208 review).
+ */
+export function twinRadiusM(env: NodeJS.ProcessEnv = process.env): number {
+    return Math.min(700, Math.max(0, Number(env.RAIL_TWIN_RADIUS_M ?? 500) || 0));
+}
 
 /**
  * One [RailInterchange] a worker, rebuilt from TfL's stations at most every

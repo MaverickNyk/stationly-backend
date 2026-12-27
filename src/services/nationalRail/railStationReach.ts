@@ -230,8 +230,13 @@ export class RailStationReach {
     static readonly FLUSH_MS = 60 * 60_000;
     static readonly TOP = 12;
 
-    /** A slot already written is written again at most this often. */
-    static readonly REFRESH_SLOT_MS = 20 * 3_600_000;
+    /**
+     * A slot already written is written again at most this often: 3 days, as a
+     * pair ([REFRESH_SEEN_MS]). A slot is kept [KEEP_DAYS], so nothing is lost,
+     * and at 20 hours almost every learning round rewrote its stations' slots,
+     * about 6,800 writes a day for slots alone (PR #208 review).
+     */
+    static readonly REFRESH_SLOT_MS = 3 * 86_400_000;
 
     /**
      * A station with only train counts to add (nothing new learned) waits this
@@ -365,17 +370,28 @@ export class RailStationReach {
         if (this.pending.size > 0) this.schedule();
     }
 
+    /**
+     * Writes one station. Known only once saved: marked first, a failed write
+     * was not tried again for 3 days, its counts stayed added here, and
+     * `keepWaiting` kept the unsaved pairs across a restart (PR #208 review).
+     * A failed write goes back to waiting, with anything noted meanwhile.
+     */
     private static async write(stationId: string, w: { to: Record<string, number>; n: Record<string, number>; slots: Record<string, number> }): Promise<void> {
+        try {
+            await this.store.merge(stationId, w.to, w.slots, w.n);
+        } catch (e: any) {
+            console.warn(`RAIL_REACH: could not save ${stationId}: ${e?.message ?? e}`);
+            const back = this.waiting(stationId);
+            for (const [id, at] of Object.entries(w.to)) back.to[id] = Math.max(back.to[id] ?? 0, at);
+            for (const [id, k] of Object.entries(w.n)) back.n[id] = (back.n[id] ?? 0) + k;
+            for (const [slot, at] of Object.entries(w.slots)) back.slots[slot] = Math.max(back.slots[slot] ?? 0, at);
+            return;
+        }
         const known = this.known.get(stationId) ?? { to: {}, n: {}, slots: {}, timetable: false, readAt: 0 };
         for (const [id, at] of Object.entries(w.to)) known.to[id] = Math.max(known.to[id] ?? 0, at);
         for (const [id, k] of Object.entries(w.n)) known.n[id] = (known.n[id] ?? 0) + k;
         for (const [slot, at] of Object.entries(w.slots)) known.slots[slot] = Math.max(known.slots[slot] ?? 0, at);
         this.known.set(stationId, known);
-        try {
-            await this.store.merge(stationId, w.to, w.slots, w.n);
-        } catch (e: any) {
-            console.warn(`RAIL_REACH: could not save ${stationId}: ${e?.message ?? e}`);
-        }
     }
 
     /** Where [stationId]'s trains go directly. Never throws; with nothing known, empty and not confident. */

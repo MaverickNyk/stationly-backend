@@ -21,9 +21,13 @@
  * it with your STAGING credentials to hit staging Firestore.
  *
  * Usage (from stationly-backend/):
- *   npx ts-node src/scripts/seedNationalRailMode.ts            # DRY RUN (also writes the icon)
- *   npx ts-node src/scripts/seedNationalRailMode.ts --write    # write the Firestore doc
- *   FIREBASE_KEY_PATH=./staging-key.json npx ts-node src/scripts/seedNationalRailMode.ts --write
+ *   npx ts-node src/scripts/seedNationalRailMode.ts                              # DRY RUN, writes nothing
+ *   npx ts-node src/scripts/seedNationalRailMode.ts --write --project <id>       # write the Firestore doc
+ *   npx ts-node src/scripts/seedNationalRailMode.ts --icon                       # redraw the July placeholder icon
+ *
+ * `--project` must name the key's own project, and production also needs
+ * `--prod`. The icon is drawn only with `--icon`: a dry run used to overwrite
+ * the real `national-rail.png` with the placeholder (PR #208 review).
  */
 import * as path from 'path';
 import * as fs from 'fs';
@@ -31,6 +35,20 @@ import sharp from 'sharp';
 import { db } from '../config/firebase';
 
 const WRITE = process.argv.includes('--write');
+const ICON = process.argv.includes('--icon');
+const PROD_OK = process.argv.includes('--prod');
+const PROJECT_ARG = (() => { const i = process.argv.indexOf('--project'); return i > 0 ? process.argv[i + 1] : undefined; })();
+
+/** The project the service-account key names, which is where config/firebase writes. */
+function keyProject(): string | null {
+    try {
+        const file = path.resolve(process.env.FIREBASE_KEY_PATH || './serviceAccountKey.json');
+        const id = JSON.parse(fs.readFileSync(file, 'utf8')).project_id;
+        return typeof id === 'string' && id ? id : null;
+    } catch {
+        return null;
+    }
+}
 
 const MODE_NAME = 'national-rail';
 const DISPLAY_NAME = 'National Rail';
@@ -80,13 +98,22 @@ async function seedMode(): Promise<void> {
         return;
     }
 
+    const project = keyProject();
+    if (!project || PROJECT_ARG !== project) {
+        console.error(`Refusing: this key is for '${project ?? '(unknown)'}'; pass --project ${project ?? '<id>'} to write there.`);
+        process.exit(2);
+    }
+    if (project === 'stationly-prod' && !PROD_OK) {
+        console.error('Refusing to write to stationly-prod without --prod.');
+        process.exit(2);
+    }
     await db.collection('modes').doc(MODE_NAME).set(doc, { merge: true });
     console.log(`✅ Upserted modes/${MODE_NAME} (displayName="${DISPLAY_NAME}", tint=${TINT}).`);
 }
 
 async function main(): Promise<void> {
     console.log(`🚆 Enabling National Rail mode ${WRITE ? '(WRITE)' : '(DRY RUN)'}…`);
-    await generateIcon();
+    if (ICON) await generateIcon();
     await seedMode();
     console.log('🏁 Done. Once deployed, GET /modes returns National Rail with its icon + tint.');
     process.exit(0);

@@ -23,6 +23,7 @@ import { StationStatusService } from '../services/stationStatusService';
 import { parseClientIdentity } from '../services/appReleaseService';
 import { optionalUid } from '../middleware/optionalUser';
 import { readNaptan, aliasDisplayName } from '../services/predictionSources/predictionUtils';
+import { WebRailBudget } from '../services/nationalRail/webRailService';
 
 /** Which rows to mark "Closed now". Costs nothing unless the caller has the feature and something is closed. */
 async function closedLabeller(req: Request, res: Response, mode: string | undefined): Promise<(s: any, distance: string | undefined) => string | undefined> {
@@ -30,7 +31,7 @@ async function closedLabeller(req: Request, res: Response, mode: string | undefi
     // The caller's account counted, as every gate does (FEATURE_FLAGS.md, "Some
     // people first"): a listed account sees "Closed now" here as on its boards.
     const uid = await optionalUid(req);
-    res.set('Vary', 'Authorization');
+    res.set('Vary', 'Authorization, X-Stationly-Client');
     if (uid) res.set('Cache-Control', 'private, no-cache');
     const closed = FeatureFlagService.isOn('stationStatus.show', platform as any, process.env, uid) ? await StationStatusService.closedIds() : new Set<string>();
     if (closed.size === 0) return (_s, distance) => distance;
@@ -67,9 +68,11 @@ function railIndexTwins(): RailIndexTwins | undefined {
     // it for a week, so a half one (only the stations' own twins) would hide the
     // Tube's for that long; the plain one is replaced as soon as it changes.
     if (RailInterchangeIndex.builtSize() === 0) return undefined;
-    // Nor before the companies index is read (about 15 s after a start): every
-    // pair would be left out, and phones keep the list.
-    if (!RailStationOperators.indexLoaded()) return undefined;
+    // Nor before the companies index is read (about 15 s after a start), nor
+    // while it is empty (a project before its first copy of what staging
+    // learned): every pair would be left out, and phones keep the list
+    // (PR #208 review).
+    if (!RailStationOperators.indexLoaded() || RailStationOperators.indexSize() === 0) return undefined;
     const key = `${RailInterchangeIndex.builtKey()}|${RailStationService.versionKey()}|${RailStationOperators.indexStamp()}`;
     if (railTwinsMemo?.key !== key) {
         // Only where a company other than TfL's own calls (owner, 2026-12-26):
@@ -85,6 +88,22 @@ function railIndexTwins(): RailIndexTwins | undefined {
     const map = railTwinsMemo.map;
     return { key, of: id => map.get(id) };
 }
+
+/**
+ * Board fetches the reach route may start an hour (RAIL_REACH_FETCHES_PER_HOUR,
+ * default 300, 10 at once), on top of the boards it finds held. Built on first
+ * use, after .env loads.
+ */
+let reachBudget: WebRailBudget | null = null;
+export function reachFetches(): WebRailBudget {
+    if (!reachBudget) {
+        const n = Number(process.env.RAIL_REACH_FETCHES_PER_HOUR ?? 300);
+        reachBudget = new WebRailBudget(Number.isFinite(n) && n >= 0 ? Math.floor(n) : 300, 10);
+    }
+    return reachBudget;
+}
+/** For the tests. */
+export function setReachFetches(b: WebRailBudget | null): void { reachBudget = b; }
 
 /** TfL's own train companies: London Overground and the Elizabeth line. */
 const TFL_RAIL_COMPANIES = new Set(['LO', 'XR']);
@@ -248,8 +267,11 @@ export class StationController {
         if (!RailStationService.loaded()) {
             return res.status(503).json({ error: "Station cache not ready", message: "Retry shortly." });
         }
-        res.set('Cache-Control', 'public, max-age=86400');
-        return res.json(RailStationService.index(railIndexTwins()));
+        const twins = railIndexTwins();
+        // Without the TfL pairs yet (a worker starting, nothing learned): kept
+        // five minutes, not a day, so the full list follows soon (PR #208 review).
+        res.set('Cache-Control', twins ? 'public, max-age=86400' : 'public, max-age=300');
+        return res.json(RailStationService.index(twins));
     }
 
     /**
@@ -274,7 +296,12 @@ export class StationController {
             // The board of the moment first (shared with the app's own request for
             // it, so no extra call), so a station opened for the first time already
             // knows its next few hours. A failed board still answers what is learned.
-            try { await RailBoardService.board(station.id); } catch { /* learned only */ }
+            // A board not held is fetched only within an hourly allowance: anyone
+            // with the app's key could ask for cold stations one after another,
+            // each a National Rail call (PR #208 review).
+            if (PredictionCache.peekFresh(station.id, RailBoardService.MAX_AGE_MS) || reachFetches().take()) {
+                try { await RailBoardService.board(station.id); } catch { /* learned only */ }
+            }
             const reach = await RailStationReach.get(station.id);
             // The suggestions, as search shows a station (its code, the Tube, an
             // airport, how far), big stations to change at first (owner,

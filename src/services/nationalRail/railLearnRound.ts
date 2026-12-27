@@ -100,6 +100,7 @@ export class RailLearnRound {
             if (i < 0) i = 0;
             for (let visited = 0; visited < ids.length && this.tokens >= 1; visited++, i = (i + 1) % ids.length) {
                 const id = ids[i];
+                const before = this.cursor;
                 this.cursor = id;
                 if (PredictionCache.peekFresh(id, RailBoardService.MAX_AGE_MS)) continue;
                 const station = RailStationService.get(id);
@@ -117,6 +118,9 @@ export class RailLearnRound {
                     // goes on (OPERATIONS.md, "Quota").
                     if (!e?.busy && /HTTP (401|403|429)|HTTP 5\d\d/.test(why)) {
                         this.pausedUntil = now + this.PAUSE_MS;
+                        // This station again after the pause, not skipped until the
+                        // next round, hours away (PR #208 review).
+                        this.cursor = before;
                         console.warn(`RAIL_LEARN: paused ${this.PAUSE_MS / 60_000} min after ${station.crs}: ${why}`);
                         this.tokens -= Math.max(1, calls);
                         out.calls += calls;

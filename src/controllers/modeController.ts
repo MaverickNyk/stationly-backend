@@ -38,7 +38,10 @@ const MODE_TINT: Record<string, string> = {
  * re-download. Bumping is cheap (one constant) — no need to wait for an
  * app release.
  */
-const MODE_ICON_VERSION = '3';
+// Back to main's '1' (PR #208 review): no TfL icon changed, and an icon an
+// app has not got (National Rail's, new) is downloaded whatever the version
+// (ModeIconStore.sync), so a bump only made every phone fetch every icon again.
+const MODE_ICON_VERSION = '1';
 
 export class ModeController {
     /**
@@ -108,7 +111,7 @@ export class ModeController {
             // National Rail only for builds that can render it (flag + version
             // floor), the caller's account counted (flags on for some people first).
             const uid = await optionalUid(req);
-            res.set('Vary', 'Authorization');
+            res.set('Vary', 'Authorization, X-Stationly-Client');
             if (uid) res.set('Cache-Control', 'private, no-cache');
             // National Rail first, left of Bus (`rail.mode.first`, owner 2026-12-26).
             return res.json(orderModes(filterModesForClient(formattedModes, req.headers['x-stationly-client'] as string | undefined,

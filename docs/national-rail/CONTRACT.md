@@ -369,8 +369,11 @@ A rail board's selection uses the existing `BoardFilter`:
     (the board answer adds `naptanId`). Temporary: a client keeps the station.
   - `/internal/station-updates` drops `9100…` payloads; the stream sends no
     rail snapshot and keeps rail subscriptions; `GET /web/rail/:crs` is 404.
-  - The Syncer makes no National Rail calls (it reads
-    `app_config/feature_flags`; only a stored `false` stops it).
+  - The Syncer makes no National Rail calls. It follows the backend's reply to
+    each batch (`POST /internal/station-updates`): `rail: true | false`, or
+    `railPending: true` from a worker that has not read its live flags yet
+    (the Syncer keeps its last answer). A reply with neither is from a backend
+    older than National Rail and counts as `false`.
   - Apps get `flag.nationalRail.enabled = "false"` in home-config (also when
     only the server target is off) and show rail boards as paused.
 - `nationalRail.mode`, targets `android`, `ios`, default off: offer the mode

@@ -14,11 +14,14 @@ how to go live, and what to watch. Written 2026-12-19. Overview and links:
 | `NATIONALRAIL_MIN_VERSION_ANDROID`, `_IOS` | Backend env | `999` | The oldest app build offered the tile. `999` means none yet. Staging: Android `2.0`, iOS `1.2` (2026-12-20; the `.env` before it is `.env.bak-20261220-rail-ios`) |
 | `NATIONALRAIL_LIVE_API_KEY` | Backend env | none | The Rail Data Marketplace key, for the backend's own fetch when its cache is cold |
 | `WEB_RAIL_FETCHES_PER_HOUR` | Backend env | `600` | The website's own budget of National Rail calls, per worker, per hour |
+| `RAIL_REACH_FETCHES_PER_HOUR` | Backend env | `300` | Boards "Where are you going?" may fetch for a station not held, per worker, per hour; past it, the answer is what is learned |
+| `RAIL_OPERATORS_PROBES_PER_HOUR` | Backend env | `60` | Companies looks (two calls each) a learning server may start an hour from the companies route |
+| `RAIL_TWIN_RADIUS_M` | Backend env | `500` (at most 700) | How near a TfL stop must be to pair with a rail station by place alone; read when used, so `.env` counts |
 | `nationalrail.live.enabled` | Syncer property (env `NATIONALRAIL_LIVE_ENABLED`) | false | The Syncer may ask National Rail at all. The pinned switch: off, nothing turns it on |
 | `nationalrail.live.source` | Syncer property | `ldbws` | `ldbws` (live) or `fixture` (recorded boards, staging only) |
 | `nationalrail.live.api-key` | Syncer property | none | The same key, for the Syncer |
 | `nationalrail.live.interval-ms` | Syncer property | `30000` | How often it asks |
-| `nationalrail.live.max-per-cycle` | Syncer property | `40` | The most stations it asks about in one cycle (it rotates through the rest) |
+| `nationalrail.live.max-per-cycle` | Syncer property | `20` | The most stations it asks about in one cycle (it rotates through the rest) |
 
 Flags are edited live in the admin console (Flags page) or with
 `PUT /api/v1/admin/flags`; every edit needs a reason and is kept in
@@ -68,6 +71,12 @@ alone also stops the Syncer's rail calls at its next batch. Turning the flag
 off first is still the clean order: it stops rail everywhere at once and says
 why in the log (PR #94 re-review, 2026-12-27). At start, a backend that is not
 listening yet is asked again after 10 seconds, not a minute.
+
+A backend worker that has not read its live flags since it started (the first
+seconds after a restart) says `railPending: true` instead of `rail`, unless
+`FLAG_NATIONAL_RAIL_ENABLED` pins it. The Syncer keeps its last answer then,
+and with none yet asks again after 10 seconds. Saying `false` there paused
+rail and reset every rail schedule on each backend restart (PR #208 review).
 
 A "no" does not wear off. While rail is off the Syncer sends no rail
 batches, so at night, or with only rail stations subscribed, no TfL batch
@@ -142,8 +151,9 @@ In this order. Nothing here has been done in production.
 1. Rail Data Marketplace: a production key for the Live Departure Board
    product, and the quota confirmed (see "Quota").
 2. Firestore `stationly-prod`: seed the rail stations
-   (`seedRailStations.ts --write`, 2,605 docs) and the mode doc
-   (`seedNationalRailMode.ts`). Check `modes/national-rail` has no `deleted`
+   (`seedRailStations.ts --write --project <id>`, 2,605 docs) and the mode doc
+   (`seedNationalRailMode.ts --write --project <id>`; both refuse without
+   `--project` naming the key's own project, and production also needs `--prod`). Check `modes/national-rail` has no `deleted`
    field (on staging it carried `deleted: true` from July and had to be
    removed).
 3. Backend: GitHub secrets in the backend repo's `production` environment,
@@ -277,7 +287,7 @@ and nothing refreshed it. To bring it up to date:
 3. `npx ts-node src/scripts/makeRailCrsIndex.ts --out=<Syncer>/src/main/resources/nationalrail/rail-crs-index.json`
    (the Syncer asks National Rail by code; `nationalRail.test.ts` fails if
    the two drift), then deploy the Syncer.
-4. `seedRailStations.ts --write` in each environment.
+4. `seedRailStations.ts --write --project <id>` in each environment.
 
 Staging, 2026-12-26 (NaPTAN of that day, 27 MB, stops changed up to 21
 December): 24 candidates, 6 added (BBZ Bristol Brabazon, OKI Okehampton

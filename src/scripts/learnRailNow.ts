@@ -102,7 +102,15 @@ async function main() {
 
     const ids = RailStationService.all().filter(s => !s.deleted && s.crs).map(s => s.id);
     const limit = Number(arg('limit')) || (WRITE ? Infinity : 10);
-    const only = (arg('crs') ?? '').toUpperCase().split(',').map(c => RailStationService.idForCrs(c.trim())).filter(Boolean) as string[];
+    const wanted = (arg('crs') ?? '').toUpperCase().split(',').map(c => c.trim()).filter(Boolean);
+    const only = wanted.map(c => RailStationService.idForCrs(c)).filter(Boolean) as string[];
+    // A code it does not know stops the run: a typo fell back to every station,
+    // thousands of calls (PR #208 review).
+    const unknownCrs = wanted.filter(c => !RailStationService.idForCrs(c));
+    if (process.argv.includes('--crs') && (wanted.length === 0 || unknownCrs.length > 0)) {
+        console.error(`refused: --crs ${unknownCrs.length ? `does not know ${unknownCrs.join(', ')}` : 'needs station codes'}`);
+        process.exit(2);
+    }
     const order = (only.length ? only : sweepOrder(ids, before, ONLY_UNKNOWN)).slice(0, limit);
     console.log(`project ${project}, ${WRITE ? 'WRITE' : 'dry run'}: ${order.length} of ${ids.length} stations, ` +
         `${before.size} with companies recorded, ${perHour} calls an hour (about ${mins(order.length * 2 * gapMs)})`);
@@ -139,7 +147,9 @@ async function main() {
         await sleep(Math.max(1, used) * gapMs);
     }
     await RailStationOperators.flush();
-    await RailStationReach.flush();
+    // Everything, counts too: the process ends here, and counts waiting for the
+    // daily write were dropped (PR #208 review).
+    await RailStationReach.flush(true);
     console.log(`done in ${mins(Date.now() - started)}: ${looked} stations looked at, ${withTrains} with trains, ` +
         `${learned} with a company for the first time, ${failed} failed, ${calls} calls${WRITE ? '' : ' (nothing written)'}`);
 }

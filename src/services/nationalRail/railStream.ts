@@ -53,7 +53,8 @@ export const HELD_TAIL_MAX_AGE_MS = 30 * 60_000;
  * from the cache and from every app it reached (PR #94 re-review, P1).
  *
  * Changes [payload] in place and returns true when joined: it is then a whole
- * board again (no `trimmed`) and keeps the held `coversUntil`. Left alone
+ * board again (no `trimmed`, unless the held one was a head too) and keeps the
+ * held `coversUntil`. Called from PredictionCache.set, the one write-through. Left alone
  * (still `trimmed`) when nothing is held, or the held board shares no train
  * with it, as after a long gap.
  */
@@ -68,7 +69,9 @@ export function withHeldTail(payload: any, held: any): boolean {
     if (last < 0) return false;
     const tail = theirs.slice(last + 1).filter(t => !t.serviceId || !ids.has(t.serviceId));
     payload.lines[RAIL_LINE_ID].dirs[RAIL_DIRECTION_ID].preds = [...mine, ...tail];
-    delete payload.trimmed;
+    // Whole again only if what was held was whole: two heads joined are still
+    // a head (PR #208 re-review).
+    if (held?.trimmed !== true) delete payload.trimmed;
     if (held?.coversUntil) payload.coversUntil = held.coversUntil;
     return true;
 }

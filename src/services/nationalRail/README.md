@@ -207,7 +207,7 @@ decisions behind it. Exact shapes are in `docs/national-rail/CONTRACT.md`.
 | `importRailTimetable.ts` | Timetable into the learning stores | Needs Darwin files |
 | `exportWebRailStations.ts` | Website station facts | Writes into StationlyUI `web/` |
 | `railSwitch.ts`, `flagUsers.ts` | Flags from a terminal | `--project` must match the key's project |
-| `seedNationalRailStations.ts`, `deriveNationalRailCorridors.ts`, `seedNationalRailMode.ts` | The July 2026 attempt (stations as TfL docs, corridors as lines) | Superseded; kept for the research. The corridor method fragmented in London. |
+| `deriveNationalRailCorridors.ts`, `seedNationalRailMode.ts` | The July 2026 attempt (corridors as lines) | Superseded; kept for the research. The corridor method fragmented in London. The July station seeder (`seedNationalRailStations.ts`) is removed: it wrote TfL-shaped docs to whatever project its key named, with no project check (PR #208 review). `seedRailStations.ts --cleanup-july` removes what it wrote. |
 
 ## Tests
 

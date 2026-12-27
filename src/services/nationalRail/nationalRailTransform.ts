@@ -211,7 +211,9 @@ function transformService(svc: LdbwsService, type: 'train' | 'bus' | 'ferry', st
                 if (cp.isCancelled === true || /^cancelled$/i.test(et)) stop.cancelled = true;
                 stops.push(stop);
             }
-            if (!wholly && (cp.isCancelled === true || /^cancelled$/i.test(String(cp.et ?? '')))) continue;
+            // Trimmed, as for the stop above and in the Syncer: "Cancelled " was a
+            // cancelled stop still counted as a call (PR #208 review).
+            if (!wholly && (cp.isCancelled === true || /^cancelled$/i.test(String(cp.et ?? '').trim()))) continue;
             const id = cp.crs ? resolve(cp.crs) : undefined;
             if (!id || id === stationId || callsAt.includes(id)) continue;
             callsAt.push(id);

@@ -1,7 +1,8 @@
 /**
  * Pass 1 of the National Rail seed: derive the corridor ("line") taxonomy from
  * the Darwin timetable file. Emits `data/darwin/corridors.json` for REVIEW.
- * Writes nothing to Firestore — pass 2 (seedNationalRailStations) does that.
+ * Writes nothing to Firestore. Pass 2 (the July seedNationalRailStations, since
+ * removed) wrote it; superseded by seedRailStations.ts.
  *
  * Why a review gate: line ids and direction ids are persisted in users' saved
  * boards. Renaming one later silently blanks the board. The taxonomy has to be

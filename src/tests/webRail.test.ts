@@ -8,6 +8,7 @@
  * replacing Date.now.
  */
 import assert from 'assert';
+import { RailSwitchedOffError } from '../services/nationalRail/railSwitch';
 import { RailStationService } from '../services/railStationService';
 import { RailStation } from '../models/railStation';
 import { PredictionCache } from '../services/predictionCache';
@@ -175,8 +176,10 @@ test('shape: each train as the station shows it, companies busiest first', () =>
     assert.strictEqual(g.status, 'DELAYED');
 });
 
-test('shape: past five minutes old, live words go (but Cancelled), and gone trains leave', () => {
-    const b = WebRailService.toWeb(WAT, payload('2026-12-19T10:33:00Z', TRAINS), 7 * 60_000, NOW);
+test('shape: past 25 minutes old (the apps\' limit), live words go (but Cancelled), and gone trains leave', () => {
+    assert.strictEqual(WebRailService.toWeb(WAT, payload('2026-12-19T10:33:00Z', TRAINS), 7 * 60_000, NOW).stale, false,
+        'seven minutes is still live, as on the apps (PR #208 review)');
+    const b = WebRailService.toWeb(WAT, payload('2026-12-19T10:33:00Z', TRAINS), 26 * 60_000, NOW);
     assert.strictEqual(b.stale, true);
     // 10:30 (delayed) has gone by the clock; 10:39 is cancelled, so it stays.
     assert.deepStrictEqual(b.departures.map(d => d.time), ['10:45', '10:48', '10:39']);
@@ -267,6 +270,23 @@ test('source: over budget, the last board held is served stale; with none, unava
         assert.strictEqual((await at(NOW, () => WebRailService.board('BIT', () => NOW))).kind, 'unavailable');
         assert.strictEqual(s.calls.n, 0);
     } finally { s.restore(); }
+});
+
+test('source: switched off while fetching, nothing is served, not even the board held (PR #208 review)', async () => {
+    fresh();
+    const s = stubFetch(async (id) => {
+        process.env.FLAG_NATIONAL_RAIL_ENABLED = 'false';
+        throw new RailSwitchedOffError(id);
+    });
+    try {
+        WebRailService.budget = new WebRailBudget(600, 1);
+        await at(NOW - 400_000, () => PredictionCache.set(WAT.id, payload('2026-12-19T10:33:20Z', TRAINS) as any, 'syncer'));
+        const r = await at(NOW, () => WebRailService.board('WAT', () => NOW));
+        assert.strictEqual(r.kind, 'unavailable');
+    } finally {
+        process.env.FLAG_NATIONAL_RAIL_ENABLED = 'true';
+        s.restore();
+    }
 });
 
 test('source: a failed fetch falls back to the board held, else unavailable', async () => {

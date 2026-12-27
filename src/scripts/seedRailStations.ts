@@ -4,9 +4,12 @@
  * into `stations`.
  *
  *   npx ts-node src/scripts/seedRailStations.ts                 # DRY RUN, offline
- *   npx ts-node src/scripts/seedRailStations.ts --write         # write railStations
- *   npx ts-node src/scripts/seedRailStations.ts --cleanup-july  # soft-delete the July docs
+ *   npx ts-node src/scripts/seedRailStations.ts --write --project <id>         # write railStations
+ *   npx ts-node src/scripts/seedRailStations.ts --cleanup-july --project <id>  # soft-delete the July docs
  *   ... --prod                                                  # required to touch stationly-prod
+ *
+ * `--project` must name the key's own project before anything is written, as
+ * the other rail scripts (PR #208 review).
  *
  * DRY RUN never imports Firebase: it reads the station list and, for TfL twins
  * and inherited coordinates, the local SQLite replica (data/stationly.sqlite),
@@ -22,11 +25,13 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { buildRailStations, RailStationSource, TflStationLookup } from '../services/railStationBuilder';
 import { RAIL_COLLECTION, RailStation } from '../models/railStation';
+import { batchStamp } from '../utils/batchStamp';
 
 const args = new Set(process.argv.slice(2));
 const WRITE = args.has('--write');
 const CLEANUP = args.has('--cleanup-july');
 const PROD_OK = args.has('--prod');
+const PROJECT_ARG = (() => { const i = process.argv.indexOf('--project'); return i > 0 ? process.argv[i + 1] : undefined; })();
 const SOURCE = path.resolve(process.cwd(), 'src', 'data', 'nationalRail', 'stations.json');
 const LOCAL_SQLITE = path.resolve(process.cwd(), 'data', 'stationly.sqlite');
 /** What the July seeder wrote into TfL collections (V2_PLAN §1, NATIONAL_RAIL_HANDOVER §1). */
@@ -101,6 +106,10 @@ async function main() {
         console.error('Refusing: no service-account key to say which project this writes to (FIREBASE_KEY_PATH).');
         process.exit(2);
     }
+    if (live && PROJECT_ARG !== project) {
+        console.error(`Refusing: this key is for '${project}'; pass --project ${project} to write there.`);
+        process.exit(2);
+    }
     if (live && project === 'stationly-prod' && !PROD_OK) {
         console.error('Refusing to write to stationly-prod without --prod.');
         process.exit(2);
@@ -132,7 +141,10 @@ async function main() {
         if (errors.length) { console.error('\nErrors: nothing written.'); process.exit(1); }
         for (let i = 0; i < docs.length; i += 400) {
             const batch = db.batch();
-            docs.slice(i, i + 400).forEach(d => batch.set(db.collection(RAIL_COLLECTION).doc(d.id), d));
+            // One stamp a batch, each later than the last, so a worker that
+            // restarts between batches skips none (batchStamp; PR #208 review).
+            const stamp = batchStamp();
+            docs.slice(i, i + 400).forEach(d => batch.set(db.collection(RAIL_COLLECTION).doc(d.id), { ...d, lastUpdatedTime: stamp }));
             await batch.commit();
             console.log(`  wrote ${Math.min(i + 400, docs.length)}/${docs.length}`);
         }
@@ -149,7 +161,8 @@ async function main() {
         if ((await line.get()).exists) refs.push(line);
         for (let i = 0; i < refs.length; i += 400) {
             const batch = db.batch();
-            refs.slice(i, i + 400).forEach(ref => batch.set(ref, { deleted: true, lastUpdatedTime: now }, { merge: true }));
+            const stamp = batchStamp();
+            refs.slice(i, i + 400).forEach(ref => batch.set(ref, { deleted: true, lastUpdatedTime: stamp }, { merge: true }));
             await batch.commit();
         }
         console.log(`Soft-deleted ${snap.size} July station docs and ${JULY_LINE_DOC}.`);

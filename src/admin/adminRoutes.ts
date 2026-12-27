@@ -2,7 +2,7 @@ import { Router } from 'express';
 import { AdminAuthMiddleware } from './adminAuthMiddleware';
 import { NotificationController } from './notificationController';
 import { NOTIFICATION_POLICY_KEYS, NotificationPolicyService } from '../services/notificationPolicyService';
-import { FeatureFlagService } from '../services/featureFlagService';
+import { FeatureFlagService, FlagEditError } from '../services/featureFlagService';
 import { RailBannerService } from '../services/railBannerService';
 import { StationStatusService } from '../services/stationStatusService';
 import { AdminUserController } from './adminUserController';
@@ -143,6 +143,8 @@ adminRouter.put('/flags', async (req, res) => {
         const shares = Object.entries(edit.percent ?? {}).map(([k, v]) => `${k} ${v ?? 0}%`);
         console.log(`FLAGS: ${JSON.stringify(edit.set ?? {}).slice(0, 300)}${counts.length ? ` users ${counts.join(', ')}` : ''}${shares.length ? ` share ${shares.join(', ')}` : ''} by ${edit.by}`);
     } catch (e: any) {
+        // Too many accounts once merged with what is stored: the edit's fault, not the server's (PR #208 review).
+        if (e instanceof FlagEditError) return res.status(400).json({ ok: false, errors: [e.message] });
         return res.status(500).json({ ok: false, errors: [e?.message ?? 'save failed'] });
     }
     let pushed: string | null = null;

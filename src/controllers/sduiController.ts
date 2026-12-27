@@ -85,7 +85,7 @@ export class SduiController {
     static async getAboutLayout(req: Request, res: Response) {
         // Names National Rail for whoever is offered it, their account included.
         const uid = await optionalUid(req);
-        res.set('Vary', 'Authorization');
+        res.set('Vary', 'Authorization, X-Stationly-Client');
         if (uid) res.set('Cache-Control', 'private, no-cache');
         res.json(SduiService.getAboutLayout(req.headers['x-stationly-client'] as string | undefined, uid));
     }
@@ -124,7 +124,7 @@ export class SduiController {
         // first come back on (`FeatureFlagService`, `flag._for`). Never fails
         // for a bad token: that caller gets everyone's config.
         const uid = await optionalUid(req);
-        res.set('Vary', 'Authorization');
+        res.set('Vary', 'Authorization, X-Stationly-Client');
         if (uid) res.set('Cache-Control', 'private, no-cache');
         try {
             res.json(SduiService.getHomeConfig(platform, req.headers['x-stationly-client'] as string | undefined, uid));

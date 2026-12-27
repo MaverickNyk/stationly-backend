@@ -458,10 +458,16 @@ export class DataCacheService {
      * ("kings" in Barkingside), 3 otherwise (a line's own key, or a typo
      * match). Results are ordered by this first, then by distance, so the
      * station named comes before a nearer one that only contains the letters.
+     * A stop whose own key IS the query (bus route "39" in its searchKeys) is 0
+     * too, as the search itself puts exact keys first: it ranked below every
+     * name that merely contained "39" (PR #208 review).
      */
     static matchTier(s: Station, query: string): number {
         const nq = this.searchText(query);
         if (!nq) return 3;
+        const q0 = query.toLowerCase().trim();
+        const keys = (s as any).searchKeys;
+        if (q0 && Array.isArray(keys) && keys.some((k: string) => typeof k === 'string' && k.toLowerCase() === q0)) return 0;
         const name = this.searchName(s);
         if (name.startsWith(nq)) return 0;
         if (name.includes(" " + nq)) return 1;

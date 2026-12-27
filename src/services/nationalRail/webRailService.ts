@@ -29,6 +29,7 @@
 import { PredictionCache } from '../predictionCache';
 import { RailStationService } from '../railStationService';
 import { RailBoardService } from './railBoardService';
+import { RailSwitch, RailSwitchedOffError } from './railSwitch';
 import { RAIL_DIRECTION_ID, RAIL_LINE_ID, RailPredictionItem, RailStationPayload, RailStatus } from './nationalRailTransform';
 import { RailStation } from '../../models/railStation';
 import { RAIL_OPERATORS } from './railOperators.data';
@@ -155,12 +156,25 @@ export function companyOrder<T extends { code: string; name: string; trains: num
 }
 
 export class WebRailService {
-    /** Past this, a board shows no live words but "Cancelled" (the app's `board.rail.statusMaxAgeMs`). */
-    static readonly STATUSES_FOR_MS = 5 * 60_000;
+    /**
+     * Past this, a board shows no live words but "Cancelled": the app's
+     * `board.rail.statusMaxAgeMs` (sduiService), 25 minutes since 2026-12-26,
+     * because a rail board is checked every 2 to 10 minutes and an unchanged
+     * one sent only every 15. At the old 5 the website called a board stale
+     * that every app still showed (PR #208 review).
+     */
+    static readonly STATUSES_FOR_MS = 25 * 60_000;
     /** The most trains a page gets: LDBWS's own largest board. */
     static readonly MAX_TRAINS = 40;
 
-    static budget = new WebRailBudget(budgetPerHour(), 30);
+    /**
+     * Built on first use, not when the module loads: server.ts imports this
+     * before dotenv.config() runs, so WEB_RAIL_FETCHES_PER_HOUR=0 (cache only)
+     * was ignored for the default 600 (PR #208 review, P1). Tests set it.
+     */
+    private static held: WebRailBudget | null = null;
+    static get budget(): WebRailBudget { return this.held ??= new WebRailBudget(budgetPerHour(), 30); }
+    static set budget(b: WebRailBudget) { this.held = b; }
     private static pending = new Map<string, Promise<unknown>>();
     static counts = { fresh: 0, fetched: 0, stale: 0, refused: 0, failed: 0, unavailable: 0 };
 
@@ -171,13 +185,15 @@ export class WebRailService {
         const station = RailStationService.get(crs.toUpperCase());
         if (!station || station.crs.toUpperCase() !== crs.toUpperCase()) return { kind: 'unknown' };
 
+        // Read without counting: one page view counted as a REST hit and a
+        // stream hit, and a miss three times (PR #208 review).
         const served = () => {
-            const payload = PredictionCache.getLatest(station.id) as unknown as RailStationPayload | undefined;
+            const payload = PredictionCache.peekFresh(station.id, Infinity) as unknown as RailStationPayload | undefined;
             const age = PredictionCache.ageOf(station.id);
             return payload && age !== null ? { payload, age } : null;
         };
 
-        if (PredictionCache.getFresh(station.id, RailBoardService.MAX_AGE_MS)) {
+        if (PredictionCache.peekFresh(station.id, RailBoardService.MAX_AGE_MS)) {
             const held = served();
             if (held) { this.counts.fresh++; return { kind: 'ok', board: this.toWeb(station, held.payload, held.age, now()) }; }
         }
@@ -193,12 +209,16 @@ export class WebRailService {
                     this.counts.fetched++;
                     return { kind: 'ok', board: this.toWeb(station, held.payload, held.age, now()) };
                 }
-            } catch {
+            } catch (e) {
+                // Switched off while asking: refused, not an old board served
+                // as if rail were on (PR #208 review).
+                if (e instanceof RailSwitchedOffError) { this.counts.unavailable++; return { kind: 'unavailable' }; }
                 this.counts.failed++;
             }
         } else {
             this.counts.refused++;
         }
+        if (!RailSwitch.on()) { this.counts.unavailable++; return { kind: 'unavailable' }; }
 
         const held = served();
         if (held) { this.counts.stale++; return { kind: 'stale', board: this.toWeb(station, held.payload, held.age, now(), true) }; }

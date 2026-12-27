@@ -3,7 +3,7 @@
  * before everyone (owner, 2026-12-25). Pure: no Firestore, no Firebase Auth.
  */
 import assert from 'assert';
-import { FeatureFlagService, MAX_FLAG_USERS } from '../services/featureFlagService';
+import { FeatureFlagService, FlagEditError, MAX_FLAG_USERS } from '../services/featureFlagService';
 import { optionalUid, resetOptionalUid } from '../middleware/optionalUser';
 import { flagsFor, railModeAllowed } from '../services/nationalRailGate';
 
@@ -116,7 +116,11 @@ test('merging lists: add, remove, empty lists go, and a cap', () => {
     assert.deepStrictEqual(FeatureFlagService.mergedUsers(stored, { 'dream.designer': { add: [ME] } }), { 'dream.designer': [OTHER, ME] });
     assert.deepStrictEqual(FeatureFlagService.mergedUsers(stored, { 'dream.designer': { remove: [OTHER] } }), {});
     const many = Array.from({ length: MAX_FLAG_USERS + 1 }, (_, i) => `u${i}`);
-    assert.throws(() => FeatureFlagService.mergedUsers({}, { 'dream.designer': { add: many } }), /at most/);
+    assert.throws(() => FeatureFlagService.mergedUsers({}, { 'dream.designer': { add: many } }), (e: any) => e instanceof FlagEditError && /at most/.test(e.message),
+        'a FlagEditError, which the admin route answers with 400 (PR #208 review)');
+    // Too many in one edit is refused before anything is read.
+    const errs = FeatureFlagService.editErrors({ users: { 'dream.designer': { add: many.map((_, i) => `user${String(i).padStart(4, '0')}abcdefghij`) } }, reason: 'test' } as any);
+    assert.ok(errs.some(e => /at most/.test(e)), errs.join('; '));
 });
 
 test('a share of accounts: none at 0, all at 100, about half at 50, never without an account', () => {

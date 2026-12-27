@@ -508,8 +508,10 @@ export class DevicePushService {
         if (prunable.length) {
             await Promise.all(prunable.map(t => UserDeviceService.pruneToken(t)));
             outcome.pruned = prunable.length;
-            // A pruned token must not be read back out of the cache.
-            this.nudgeRows.clear();
+            // A pruned token must not be read back out of the cache: only the
+            // accounts that held one are dropped. Clearing it all sent every
+            // account back to Firestore for one dead token (PR #208 review).
+            this.forgetTokens(prunable);
         }
         return outcome;
     }
@@ -529,6 +531,15 @@ export class DevicePushService {
     private static nudgeRows = new Map<string, { at: number; rows: ReachableDevice[] }>();
     private static readonly NUDGE_ROWS_TTL_MS = 60 * 60_000;
     private static readonly NUDGE_NO_WIDGET_TTL_MS = 6 * 60 * 60_000;
+    static readonly NUDGE_ROWS_MAX = 20_000;
+
+    /** Drops the remembered accounts holding any of [tokens]. Package use and tests. */
+    static forgetTokens(tokens: string[]): void {
+        const dead = new Set(tokens);
+        for (const [uid, hit] of this.nudgeRows) {
+            if (hit.rows.some(r => r.widgetToken && dead.has(r.widgetToken))) this.nudgeRows.delete(uid);
+        }
+    }
     /** Accounts whose devices were read for a nudge since start: the cost, in `/stream-stats`. */
     static nudgeAccountReads = 0;
 
@@ -546,8 +557,12 @@ export class DevicePushService {
             const rows = await this.rowsForUids(missing);
             const byUid = new Map<string, ReachableDevice[]>(missing.map(uid => [uid, []]));
             for (const row of rows) byUid.get(row.uid ?? '')?.push(row);
-            if (this.nudgeRows.size > 20_000) this.nudgeRows.clear();
-            for (const [uid, list] of byUid) this.nudgeRows.set(uid, { at: now, rows: list });
+            for (const [uid, list] of byUid) { this.nudgeRows.delete(uid); this.nudgeRows.set(uid, { at: now, rows: list }); }
+            // Over the cap: the oldest go, not all (a Map keeps insertion order).
+            for (const uid of this.nudgeRows.keys()) {
+                if (this.nudgeRows.size <= this.NUDGE_ROWS_MAX) break;
+                this.nudgeRows.delete(uid);
+            }
             out.push(...rows);
         }
         return out;

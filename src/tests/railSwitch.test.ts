@@ -186,6 +186,7 @@ test('live stream: no rail snapshot while off, TfL snapshots unaffected', async 
 
 test('ingest: an empty batch is the Syncer asking, and the reply carries the switch', async () => {
     fresh();
+    FeatureFlagService.setLiveHeard(true);
     const router: any = (await import('../routes/internalRoutes')).default;
     const layer = router.stack.find((l: any) => l.route?.path === '/station-updates');
     const handlers = layer.route.stack.map((s: any) => s.handle);
@@ -204,8 +205,36 @@ test('ingest: an empty batch is the Syncer asking, and the reply carries the swi
     });
 });
 
+test('ingest: a worker that has not read its flags says railPending, not "off" (PR #208 review)', async () => {
+    fresh();
+    const router: any = (await import('../routes/internalRoutes')).default;
+    const { railAnswer } = await import('../routes/internalRoutes');
+    const layer = router.stack.find((l: any) => l.route?.path === '/station-updates');
+    const handler = layer.route.stack[layer.route.stack.length - 1].handle;
+    FeatureFlagService.setLiveHeard(false);
+    try {
+        await withEnv(off, async () => {
+            const r = res();
+            handler({ body: {} } as any, r);
+            assert.deepStrictEqual(r.body, { stations: 0, delivered: 0, skipped: 0, railPending: true });
+        });
+        // Pinned in env: an answer from the first moment.
+        await withEnv(on, async () => {
+            const r = res();
+            handler({ body: {} } as any, r);
+            assert.strictEqual(r.body.rail, true);
+            assert.strictEqual(r.body.railPending, undefined);
+        });
+        assert.deepStrictEqual(railAnswer(false, true), { rail: false });
+        assert.deepStrictEqual(railAnswer(true, false), { railPending: true });
+    } finally {
+        FeatureFlagService.setLiveHeard(true);
+    }
+});
+
 test('ingest: rail boards from the Syncer are dropped while off, TfL ones go through, and the reply says so', async () => {
     fresh();
+    FeatureFlagService.setLiveHeard(true);
     const router: any = (await import('../routes/internalRoutes')).default;
     const layer = router.stack.find((l: any) => l.route?.path === '/station-updates');
     const handlers = layer.route.stack.map((s: any) => s.handle);

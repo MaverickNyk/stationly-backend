@@ -71,8 +71,15 @@ export class RailBoardService {
     /** Syncer heartbeat (4 × 30 s) plus a cycle of slack. */
     static readonly MAX_AGE_MS = 150_000;
 
+    /**
+     * Any case: `9100watrlmn` is the same station, and a check that missed it
+     * let the kiosk route reach National Rail with no key and no limit, and let
+     * an internal batch skip the rail switch (PR #208 review, P1). Lookups that
+     * follow go through RailStationService, which knows the station by its
+     * own (upper-case) id, so a lower-case one is unknown there, never fetched.
+     */
     static isRailId(id: string | undefined | null): boolean {
-        return !!id && /^9100[A-Z0-9]+$/.test(id);
+        return !!id && /^9100[A-Z0-9]+$/i.test(id);
     }
 
     static apiKey(): string { return (process.env.NATIONALRAIL_LIVE_API_KEY || '').trim(); }
@@ -280,7 +287,8 @@ const ROWS = 10;
 const WINDOW_MIN = 120;
 const FURTHEST_MIN = 119;
 
-const services = (b: LdbwsBoard): LdbwsService[] => [...(b.trainServices ?? []), ...(b.busServices ?? [])];
+/** Trains, buses and ferries, as the transform and the Syncer's RailStops.services count them (PR #208 review: Ryde, Gourock). */
+const services = (b: LdbwsBoard): LdbwsService[] => [...(b.trainServices ?? []), ...(b.busServices ?? []), ...(b.ferryServices ?? [])];
 const hasStops = (s: LdbwsService): boolean => (s.subsequentCallingPoints ?? []).length > 0;
 
 /**
@@ -313,11 +321,13 @@ export function addLater(board: LdbwsBoard, later: LdbwsBoard): void {
     const after = (from: LdbwsService[] | undefined) =>
         (from ?? []).filter(s => minutesAhead(s, board) >= WINDOW_MIN && !(s.serviceID && here.has(s.serviceID)));
     const room = () => Math.max(0, ROWS - services(board).length);
-    const trains = after(later.trainServices), buses = after(later.busServices);
+    const trains = after(later.trainServices), buses = after(later.busServices), ferries = after(later.ferryServices);
     // Cut short, here or by LDBWS: what follows the last train is not known.
-    const all = trains.length + buses.length <= room() && services(later).length < ROWS;
+    const all = trains.length + buses.length + ferries.length <= room() && services(later).length < ROWS;
+    // room() again after each, as the Syncer's withLater.
     board.trainServices = [...(board.trainServices ?? []), ...trains.slice(0, room())];
     board.busServices = [...(board.busServices ?? []), ...buses.slice(0, room())];
+    if (ferries.length || board.ferryServices) board.ferryServices = [...(board.ferryServices ?? []), ...ferries.slice(0, room())];
     board.coversUntil = all ? ahead(later, FURTHEST_MIN + WINDOW_MIN) : undefined;
 }
 
@@ -337,6 +347,10 @@ export function isBusy(board: LdbwsBoard, rows: number): boolean {
         const a = m(t[0].std), b = m(t[t.length - 1].std);
         return a !== null && b !== null && (((b - a) % 1440) + 1440) % 1440 < 60;
     }
+    // A last train with no readable time is not "less than an hour away" (it
+    // read as 0 and asked for two more boards): the Syncer's isBusy checks the
+    // same first (PR #208 review).
+    if (clockToEpoch(t[t.length - 1].std, parseInstant(board.generatedAt)!) === null) return false;
     return minutesAhead(t[t.length - 1], board) < 60;
 }
 
@@ -350,4 +364,5 @@ export function mergeBoards(detailed: LdbwsBoard, plain: LdbwsBoard): void {
     };
     detailed.trainServices = add(detailed.trainServices, plain.trainServices);
     detailed.busServices = add(detailed.busServices, plain.busServices);
+    if (detailed.ferryServices || plain.ferryServices) detailed.ferryServices = add(detailed.ferryServices, plain.ferryServices);
 }

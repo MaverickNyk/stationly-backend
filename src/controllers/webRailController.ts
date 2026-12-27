@@ -33,7 +33,16 @@ export class WebRailController {
             res.set('Cache-Control', 'public, max-age=3600');
             return res.status(400).json({ error: 'A station code is three letters, like WAT' });
         }
-        const result = await WebRailService.board(crs.toUpperCase());
+        // Express 4 drops a rejected handler, and an unhandled rejection ends
+        // the worker (PR #208 review).
+        let result: Awaited<ReturnType<typeof WebRailService.board>>;
+        try {
+            result = await WebRailService.board(crs.toUpperCase());
+        } catch (e) {
+            console.error('WEB_RAIL: could not build a board', e);
+            res.set('Cache-Control', 'no-store');
+            return res.status(503).json({ error: 'Live train times are not available right now' });
+        }
         switch (result.kind) {
             case 'ok':
                 res.set('Cache-Control', FRESH_CACHE_CONTROL);

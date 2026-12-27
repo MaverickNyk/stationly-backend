@@ -139,6 +139,9 @@ export interface FlagEdit {
 const UID = /^[A-Za-z0-9_-]{1,128}$/;
 /** Accounts a flag may list: plenty for testers, and the one document stays small. */
 export const MAX_FLAG_USERS = 500;
+
+/** An edit that only the stored values show is wrong (too many accounts): the caller's mistake, a 400. */
+export class FlagEditError extends Error {}
 /** The targets a list of accounts applies to: the apps', never the server's. */
 const appTargets = (f: FeatureFlag) => f.targets.filter(t => t !== 'server');
 
@@ -156,11 +159,22 @@ export class FeatureFlagService {
     private static live: Values = {};
     private static users: Users = {};
     private static percents: Percents = {};
+    private static heard = false;
+
+    /**
+     * Whether the live values have been read at least once since start. Before
+     * that a flag reads its env value or OFF, which for `nationalRail.enabled`
+     * is not yet an answer worth giving the Syncer (internalRoutes).
+     */
+    static liveHeard(): boolean { return this.heard; }
+
+    /** For the tests. */
+    static setLiveHeard(heard: boolean): void { this.heard = heard; }
 
     /** Follow live values. One document: one read per change per worker. */
     static start(): void {
         DOC().onSnapshot(
-            doc => { this.adoptLive(doc.data()?.values); this.adoptUsers(doc.data()?.users); this.adoptPercent(doc.data()?.percent); },
+            doc => { this.adoptLive(doc.data()?.values); this.adoptUsers(doc.data()?.users); this.adoptPercent(doc.data()?.percent); this.heard = true; },
             // An errored listener is dead. Keep what we have, and follow again.
             err => {
                 console.error('FLAGS: live values unavailable, keeping the last known', err?.message);
@@ -321,6 +335,7 @@ export class FeatureFlagService {
                 if (!Array.isArray(list) || list.length === 0) { errors.push(`${key}.${part}: a list of account ids`); continue; }
                 const bad = list.filter(u => typeof u !== 'string' || !UID.test(u));
                 if (bad.length) errors.push(`${key}.${part}: not account ids: ${bad.slice(0, 3).map(String).join(', ')}`);
+                if (part === 'add' && new Set(list).size > MAX_FLAG_USERS) errors.push(`${key}.add: at most ${MAX_FLAG_USERS} accounts; turn it on for everyone instead`);
             }
         }
         for (const [key, change] of Object.entries(edit.set ?? {})) {
@@ -363,7 +378,7 @@ export class FeatureFlagService {
             const set = new Set(next[key] ?? []);
             for (const u of change.add ?? []) set.add(u);
             for (const u of change.remove ?? []) set.delete(u);
-            if (set.size > MAX_FLAG_USERS) throw new Error(`${key}: at most ${MAX_FLAG_USERS} accounts; turn it on for everyone instead`);
+            if (set.size > MAX_FLAG_USERS) throw new FlagEditError(`${key}: at most ${MAX_FLAG_USERS} accounts; turn it on for everyone instead`);
             if (set.size > 0) next[key] = [...set]; else delete next[key];
         }
         return next;

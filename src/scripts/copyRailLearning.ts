@@ -31,6 +31,7 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import * as admin from 'firebase-admin';
+import { batchStamp } from '../utils/batchStamp';
 
 export const COLLECTIONS = ['railStationOperators', 'railStationReach'] as const;
 export const MIN_SOURCE = 200;
@@ -72,6 +73,9 @@ export function plan(source: Map<string, unknown>, target: Map<string, unknown>)
 
 /** The guards, as a reason to refuse or null. */
 export function refusal(o: { from: string; to: string; toProject?: string; prefix: string; write: boolean; prod: boolean; sourceSize: number }): string | null {
+    // Letters, digits and _ only: `--to-prefix --write` took "--write" as the
+    // prefix, passed the same-project check and wrote to "--writerail..." (PR #208 review).
+    if (o.prefix && !/^[A-Za-z0-9_]+$/.test(o.prefix)) return `--to-prefix '${o.prefix}': letters, digits and _ only`;
     if (o.from === o.to && !o.prefix) return `source and target are the same project (${o.from}); use --to-prefix for a check`;
     if (o.sourceSize < MIN_SOURCE) return `only ${o.sourceSize} records in the source: is that the learning environment?`;
     if (o.write && o.toProject !== o.to) return `the target key is for '${o.to}': pass --to-project ${o.to}`;
@@ -93,20 +97,30 @@ async function main() {
     const write = has('write'), prefix = arg('to-prefix') ?? '';
     const from = app(fromKey, 'from'), to = app(toKey, 'to');
     console.log(`${from.project} -> ${to.project}${prefix ? ` (collections ${prefix}...)` : ''}: ${write ? 'WRITE' : 'dry run'}`);
+    // Every collection is read and checked before any is written: checked one
+    // at a time, the first was copied whole before the second was refused
+    // (PR #208 review).
+    const sources = new Map<string, Map<string, any>>();
     for (const name of COLLECTIONS) {
         const source = await readAll(from.db, name);
         const why = refusal({ from: from.project, to: to.project, toProject: arg('to-project'), prefix, write, prod: has('prod'), sourceSize: source.size });
         if (why) { console.error(`refused (${name}): ${why}`); process.exit(2); }
+        sources.set(name, source);
+    }
+    for (const name of COLLECTIONS) {
+        const source = sources.get(name)!;
         const target = await readAll(to.db, prefix + name);
         const p = plan(source, target);
         console.log(`  ${name}: ${source.size} in source, ${target.size} in target; ${p.copy.length} new or changed, ` +
             `${p.same.length} the same, ${p.prune.length} only in target${has('prune') ? ' (deleted)' : ' (kept)'}`);
         if (!write) continue;
-        const now = Date.now();
         const ref = to.db.collection(prefix + name);
         for (let i = 0; i < p.copy.length; i += BATCH) {
             const batch = to.db.batch();
-            // `lastUpdatedTime` is what the target's syncing worker follows (railLearningReplica.ts).
+            // `lastUpdatedTime` is what the target's syncing worker follows
+            // (railLearningReplica.ts), past a checkpoint: one stamp a batch,
+            // each later than the last (batchStamp).
+            const now = batchStamp();
             for (const id of p.copy.slice(i, i + BATCH)) batch.set(ref.doc(id), { ...source.get(id), updatedAt: now, lastUpdatedTime: now });
             await batch.commit();
         }
@@ -114,6 +128,7 @@ async function main() {
             // Marked, not deleted: the target's syncing worker sees a delete only as a change (`deleted`).
             for (let i = 0; i < p.prune.length; i += BATCH) {
                 const batch = to.db.batch();
+                const now = batchStamp();
                 for (const id of p.prune.slice(i, i + BATCH)) batch.set(ref.doc(id), { deleted: true, lastUpdatedTime: now });
                 await batch.commit();
             }
