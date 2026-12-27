@@ -95,7 +95,12 @@ decisions behind it. Exact shapes are in `docs/national-rail/CONTRACT.md`.
   `railStationOperators/{id}` as `ops.{code}: lastSeenMs`.
 - **Cost decisions:** writes batched, at most one per company per station per 3
   days per worker; the shared index read whole once a day and by changes
-  every 3 hours; per-station reads cached 10 minutes.
+  every 3 hours; per-station reads cached 10 minutes. On staging the index is
+  also kept in SQLite (`rail_learning` row `_operatorsIndex`,
+  `RailLearningReplica.indexSnapshot`), so a restart reads only the stations
+  changed since it (2026-12-27: each deploy was about 2,350 reads per worker;
+  now about one per changed station). The log says which:
+  `index holds N stations (read whole | kept copy, M changed)`.
 - **Staging only:** `learning` is false in production; it then reads from the
   replica (below).
 - `indexed(id)` reads only the shared index, so every worker gives the same
@@ -111,9 +116,18 @@ decisions behind it. Exact shapes are in `docs/national-rail/CONTRACT.md`.
   slots of every day (04:00 to midnight) have been seen within 35 days, or a
   full week of timetable has been read. Until then the app hints and never
   blocks.
-- **Cost decisions:** counts saved hourly (not every 5 minutes: one train adds
-  to every station on its route, so with many watched stations that was most
-  stations every 5 minutes) and on shutdown; reads cached 10 minutes.
+- **Cost decisions:** a station that learned a new destination or slot is
+  saved within the hour; one with only counts to add waits for the daily write
+  (`COUNTS_EVERY_MS`, 2026-12-27: one train adds to every station on its route,
+  so the hourly write was 2,000 to 4,500 Firestore writes an hour on staging,
+  past the free plan's 20,000 a day). On shutdown what is waiting, the write times
+  and the pairs and slots already written are kept in SQLite (`rail_learning` row
+  `_reachWaiting`, one local write: PM2 allows about 1.5 s, too little for
+  hundreds of Firestore writes) and picked up on the next start, then deleted so
+  nothing is added twice. So a restart loses no counts, does not put the daily
+  write off, and does not rewrite every station it sees (2026-12-27). Logs:
+  `RAIL_REACH: kept N station(s) waiting and M known` / `picked up ...`.
+  Each save logs `RAIL_REACH: wrote N station(s) ...`. Reads cached 10 minutes.
 - Firestore `railStationReach/{id}`: `to`, `n`, `slots`, `tt`, `updatedAt`.
 
 ### `railLearnRound.ts`: the background learning round

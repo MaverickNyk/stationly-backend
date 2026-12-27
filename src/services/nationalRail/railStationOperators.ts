@@ -46,6 +46,19 @@ export interface OperatorsStore {
     since?(ms: number): Promise<{ ops: Map<string, Record<string, number>>; newest: number }>;
 }
 
+/** The index as last read, kept on this machine so a restart reads only what changed since. */
+export interface IndexSnapshot {
+    index: Map<string, Record<string, number>>;
+    /** Changes after this (`updatedAt`) are not in it. */
+    newest: number;
+    /** When it was last read whole. */
+    fullAt: number;
+}
+export interface IndexSnapshotStore {
+    load(): Promise<IndexSnapshot | null>;
+    save(snapshot: IndexSnapshot): Promise<void>;
+}
+
 /** Only real timestamps: a malformed field must not stand for a company. */
 export function opsOf(raw: unknown): Record<string, number> {
     const ops: Record<string, number> = {};
@@ -286,14 +299,29 @@ export class RailStationOperators {
     static async loadIndex(): Promise<number> {
         if (!this.store.all) return this.index.size;
         const now = this.now();
+        // First read since startup: the copy kept on this machine, if read whole
+        // within the day, so a restart costs the changes since, not every station
+        // (2026-12-27: each staging deploy was about 2,350 reads per worker).
+        if (this.indexFullAt === 0 && this.snapshot && this.store.since) {
+            const kept = await this.snapshot.load().catch(() => null);
+            if (kept && kept.fullAt > 0 && now - kept.fullAt < this.FULL_READ_MS) {
+                this.index = kept.index;
+                this.indexNewest = kept.newest;
+                this.indexFullAt = kept.fullAt;
+                this.indexReads++;
+                this.lastLoad = 'kept copy';
+            }
+        }
         if (this.store.since && this.indexFullAt > 0 && now - this.indexFullAt < this.FULL_READ_MS) {
             const { ops, newest } = await this.store.since(this.indexNewest);
+            this.lastLoad = `${this.lastLoad === 'kept copy' ? 'kept copy, ' : ''}${ops.size} changed`;
             if (ops.size > 0) {
                 const next = new Map(this.index);
                 for (const [id, codes] of ops) next.set(id, codes);
                 this.index = next;
                 this.indexNewest = newest;
                 this.indexReads++;
+                this.keepSnapshot();
             }
             return this.index.size;
         }
@@ -302,7 +330,21 @@ export class RailStationOperators {
         this.index = await this.store.all();
         this.indexFullAt = now;
         this.indexReads++;
+        this.lastLoad = 'read whole';
+        this.keepSnapshot();
         return this.index.size;
+    }
+
+    /** How the last look went, for the log: read whole, or the kept copy and how many changed. */
+    static lastLoad = '';
+
+    /** Where the index is kept between restarts; none (tests, production's replica) reads it whole. */
+    static snapshot: IndexSnapshotStore | null = null;
+
+    private static keepSnapshot(): void {
+        if (!this.snapshot) return;
+        this.snapshot.save({ index: this.index, newest: this.indexNewest, fullAt: this.indexFullAt })
+            .catch((e: any) => console.warn(`RAIL_OPERATORS: could not keep the index: ${e?.message ?? e}`));
     }
 
     static readonly FULL_READ_MS = 24 * 3_600_000;
@@ -360,7 +402,7 @@ export class RailStationOperators {
         const run = () => {
             if (!on()) return;
             this.loadIndex()
-                .then(n => console.log(`RAIL_OPERATORS: index holds ${n} stations`))
+                .then(n => console.log(`RAIL_OPERATORS: index holds ${n} stations (${this.lastLoad})`))
                 .catch((e: any) => console.warn(`RAIL_OPERATORS: index read failed: ${e?.message ?? e}`));
         };
         const first = setTimeout(run, 15_000);
@@ -388,6 +430,8 @@ export class RailStationOperators {
         this.pending.clear();
         this.asking.clear();
         this.index.clear();
+        this.indexFullAt = 0;
+        this.indexNewest = 0;
         for (const t of this.indexTimers) { clearTimeout(t); clearInterval(t); }
         this.indexTimers = [];
         if (this.timer) { clearTimeout(this.timer); this.timer = null; }

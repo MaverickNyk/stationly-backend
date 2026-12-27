@@ -152,10 +152,13 @@ export interface SduiLayout {
  * that cannot show National Rail (`railAwareClient`: older, unknown, or under
  * the version floor). About 220 keys, 11.6 KB of every response, that such a
  * build never reads (code review, 2026-12-26). The `flag.*` keys stay: every
- * build reads its flags, and theirs are off for it anyway.
+ * build reads its flags, and theirs are off for it anyway. So do the keys
+ * production served before National Rail (`station.mode.*`, the mode names):
+ * a served key is never taken away from a build that already reads it.
  */
 export function withoutRailStrings(strings: Record<string, string>): Record<string, string> {
-    return Object.fromEntries(Object.entries(strings).filter(([k]) => k.startsWith('flag.') || !/rail/i.test(k)));
+    return Object.fromEntries(Object.entries(strings).filter(([k]) =>
+        k.startsWith('flag.') || k.startsWith('station.mode.') || !/rail/i.test(k)));
 }
 
 export class SduiService {

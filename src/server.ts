@@ -698,6 +698,12 @@ server.listen(port, () => {
     console.log(`RAIL_LEARNING: ${RailStationOperators.learning ? 'on' : 'off (reads only)'}`);
     // Not learning: the stores read the copy held in memory and SQLite, never Firestore per request.
     if (!RailStationOperators.learning) RailLearningReplica.install();
+    // Learning: the index kept in SQLite, so a restart reads only what changed since.
+    else {
+        RailStationOperators.snapshot = RailLearningReplica.indexSnapshot;
+        // The reach store's waiting counts, kept in SQLite over a restart.
+        RailStationReach.keep = RailLearningReplica.reachWaiting;
+    }
     RailStationOperators.start();
     RailStationOperators.startIndex(() => RailSwitch.on());
     RailStationReach.start();
@@ -744,9 +750,15 @@ for (const signal of ['SIGINT', 'SIGTERM'] as const) {
         // Sockets are closed by the line above; this just clears line routing
         // state so nothing survives into a reload.
         LineStatusStreamHub.closeAll();
-        // What learning holds in memory (destination counts wait up to an hour), best effort in the time left.
-        if (RailStationOperators.learning) { void RailStationOperators.flush(); void RailStationReach.flush(); }
-        server.close(() => process.exit(0));
+        // What learning holds in memory, in the second and a half PM2 allows: the
+        // companies seen (a few writes) to Firestore, the waiting destination
+        // counts (hundreds of stations) kept in SQLite and picked up on the next start.
+        // Waited for before exiting: closing the server takes milliseconds, and
+        // exiting then cut these off every time (2026-12-27).
+        const saving = RailStationOperators.learning
+            ? Promise.allSettled([RailStationReach.keepWaiting(), RailStationOperators.flush()])
+            : Promise.resolve();
+        server.close(() => { void saving.finally(() => process.exit(0)); });
         // PM2's default kill_timeout is short; don't let a lingering socket
         // hold the process open past it.
         setTimeout(() => process.exit(0), 1500).unref();

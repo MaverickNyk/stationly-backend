@@ -321,9 +321,12 @@ characters.
 Only builds that can show National Rail get the rail wording in `home-config`
 (`railAwareClient`: an iOS or Android build at or above
 `NATIONALRAIL_MIN_VERSION_*`). Every other build gets the same config without
-its keys containing `rail`, except the `flag.*` keys, which every build reads
-(`withoutRailStrings`, 2026-12-26): about 220 keys, 11.6 KB of each response,
-that such a build never reads. TfL's wording is identical for every build.
+its keys containing `rail`, except the `flag.*` keys, which every build reads,
+and `station.mode.*` (the mode names, `station.mode.national-rail` among them),
+which production served before National Rail and released builds read: a served
+key is never taken away (`withoutRailStrings`, 2026-12-26, exception 2026-12-27).
+About 220 keys, 11.6 KB of each response, that such a build never reads. TfL's
+wording is identical for every build.
 
 Status mapping from `etd`: `"On time"` → ON_TIME; `HH:MM` → EXPECTED;
 `"Delayed"` → DELAYED; `"Cancelled"` or `isCancelled` → CANCELLED;

@@ -225,6 +225,46 @@ test('companies index: a whole read once a day, only changed stations in between
     }
 });
 
+test('companies index: a restart starts from the copy kept on this machine (2026-12-27)', async () => {
+    const origStore = RailStationOperators.store, origNow = RailStationOperators.now, origSnap = RailStationOperators.snapshot;
+    let now = Date.UTC(2026, 11, 27, 12);
+    const calls: string[] = [];
+    let kept: any = null;
+    RailStationOperators.now = () => now;
+    RailStationOperators.store = {
+        read: async () => null, merge: async () => {},
+        all: async () => { calls.push('all'); return new Map([['9100PADTON', { GW: now }]]); },
+        since: async ms => { calls.push(`since ${ms}`); return { ops: new Map(), newest: ms }; },
+    };
+    RailStationOperators.snapshot = { load: async () => kept, save: async s => { kept = { ...s, index: new Map(s.index) }; } };
+    try {
+        RailStationOperators.reset();
+        await RailStationOperators.loadIndex();
+        await new Promise(r => setImmediate(r));
+        assert.ok(kept, 'a whole read is kept');
+        // A restart an hour later: no whole read, just the changes since.
+        RailStationOperators.reset();
+        now += 3_600_000;
+        await RailStationOperators.loadIndex();
+        assert.deepStrictEqual(calls.map(c => c.split(' ')[0]), ['all', 'since']);
+        assert.deepStrictEqual(RailStationOperators.indexed('9100PADTON'), ['GW'], 'the kept stations are there');
+        assert.ok(RailStationOperators.indexLoaded());
+        // A copy more than a day old is read whole again.
+        RailStationOperators.reset();
+        now += 24 * 3_600_000;
+        await RailStationOperators.loadIndex();
+        assert.strictEqual(calls[calls.length - 1], 'all');
+        // A broken copy is no copy.
+        RailStationOperators.reset();
+        RailStationOperators.snapshot = { load: async () => { throw new Error('disk'); }, save: async () => {} };
+        await RailStationOperators.loadIndex();
+        assert.strictEqual(calls[calls.length - 1], 'all');
+    } finally {
+        RailStationOperators.store = origStore; RailStationOperators.now = origNow; RailStationOperators.snapshot = origSnap;
+        RailStationOperators.reset();
+    }
+});
+
 test('learning sweep: unknown stations first, a budget within the licence (2026-12-26)', () => {
     const known = new Map<string, unknown>([['9100B', {}], ['9100D', {}]]);
     assert.deepStrictEqual(sweepOrder(['9100D', '9100A', '9100B', '9100C'], known, false), ['9100A', '9100C', '9100B', '9100D']);
@@ -780,17 +820,18 @@ test('home config: rail wording only for builds that can show it; TfL wording id
     try {
         const strings = (h?: string) => (SduiService.getHomeConfig('ios', h) as any).strings as Record<string, string>;
         const aware = strings('ios;1.3;40'), old = strings('ios;1.2;39'), none = strings(undefined);
-        const railKeys = Object.keys(aware).filter(k => !k.startsWith('flag.') && /rail/i.test(k));
+        const railKeys = Object.keys(aware).filter(k => !k.startsWith('flag.') && !k.startsWith('station.mode.') && /rail/i.test(k));
         assert.ok(railKeys.length > 100, 'a rail-aware build gets the rail wording');
         for (const s of [old, none]) {
-            assert.ok(!Object.keys(s).some(k => !k.startsWith('flag.') && /rail/i.test(k)), 'none for a build that cannot show rail');
+            assert.ok(!Object.keys(s).some(k => !k.startsWith('flag.') && !k.startsWith('station.mode.') && /rail/i.test(k)), 'none for a build that cannot show rail');
             assert.ok('flag.nationalRail.enabled' in s, 'its flags still go');
+            assert.strictEqual(s['station.mode.national-rail'], 'National Rail', 'a key production already served stays');
         }
         // Everything else, TfL's wording included, is the same for every build.
         for (const [k, v] of Object.entries(aware)) if (!railKeys.includes(k)) assert.strictEqual(old[k], v, k);
         assert.strictEqual(Object.keys(old).length, Object.keys(aware).length - railKeys.length);
-        assert.deepStrictEqual(withoutRailStrings({ 'empty.title': 'x', 'board.rail.wait': 'y', 'flag.nationalRail.mode': 'false' }),
-            { 'empty.title': 'x', 'flag.nationalRail.mode': 'false' });
+        assert.deepStrictEqual(withoutRailStrings({ 'empty.title': 'x', 'board.rail.wait': 'y', 'flag.nationalRail.mode': 'false', 'station.mode.national-rail': 'National Rail' }),
+            { 'empty.title': 'x', 'flag.nationalRail.mode': 'false', 'station.mode.national-rail': 'National Rail' });
     } finally { process.env = env; }
 });
 
@@ -1211,6 +1252,7 @@ test('operators: one row per code, every logo file present and recorded with its
     assert.strictEqual(new Set(codes).size, codes.length, 'duplicate operator code');
     for (const o of RAIL_OPERATORS.operators) {
         assert.ok(/^#[0-9A-F]{6}$/i.test(o.color), `${o.code} colour`);
+        if (o.plateLogo) assert.ok(fs.existsSync(require('path').join(process.cwd(), 'public', 'icons', 'operators', o.plateLogo)), `${o.code}: ${o.plateLogo} missing`);
         if (!o.logo) continue;
         const file = require('path').join(process.cwd(), 'public', 'icons', 'operators', o.logo);
         assert.ok(fs.existsSync(file), `${o.code}: ${o.logo} missing`);
@@ -1450,6 +1492,102 @@ test('reach: learned from boards, ranked by trains seen, each train counted once
         RailStationReach.store = origStore;
         RailStationReach.now = origNow;
         if (origEnv === undefined) delete process.env.RAIL_REACH_CONFIDENT_SHARE; else process.env.RAIL_REACH_CONFIDENT_SHARE = origEnv;
+        RailStationReach.reset();
+    }
+});
+
+test('reach: counts alone wait a day; a station that learned something is written within the hour (2026-12-27)', async () => {
+    RailStationService.replaceAll(FIXTURE);
+    const writes: string[] = [];
+    const origStore = RailStationReach.store;
+    const origNow = RailStationReach.now;
+    let now = Date.UTC(2026, 11, 24, 12, 0);
+    RailStationReach.store = { async read() { return null; }, async merge(id) { writes.push(id); } };
+    RailStationReach.now = () => now;
+    RailStationReach.reset();
+    const board = (id: string) => ({ lines: { 'national-rail': { dirs: { all: { preds: [
+        { serviceId: id, stops: [{ name: 'Woking', id: '9100WOKING', st: '12:30' }] },
+    ] } } } } });
+    try {
+        RailStationReach.observe('9100WATRLMN', board('a'));
+        await RailStationReach.flush();
+        assert.deepStrictEqual(writes, ['9100WATRLMN'], 'new pair and slot: written');
+        writes.length = 0;
+        // An hour on: a new train, the same pair and slot, so only a count.
+        now += 3_600_000;
+        RailStationReach.observe('9100WATRLMN', board('b'));
+        await RailStationReach.flush();
+        assert.deepStrictEqual(writes, [], 'a count alone waits');
+        now += RailStationReach.COUNTS_EVERY_MS;
+        await RailStationReach.flush();
+        assert.deepStrictEqual(writes, ['9100WATRLMN'], 'and is written with the daily write');
+        writes.length = 0;
+        now += 3_600_000;
+        RailStationReach.observe('9100WATRLMN', board('c'));
+        await RailStationReach.flush(true);
+        assert.deepStrictEqual(writes, ['9100WATRLMN'], 'shutdown writes the waiting counts');
+    } finally {
+        RailStationReach.store = origStore;
+        RailStationReach.now = origNow;
+        RailStationReach.reset();
+    }
+});
+
+test('reach: a restart keeps what was waiting and when it was due, and never adds it twice (2026-12-27)', async () => {
+    RailStationService.replaceAll(FIXTURE);
+    const writes: Array<{ id: string; n: Record<string, number> }> = [];
+    const origStore = RailStationReach.store;
+    const origNow = RailStationReach.now;
+    const origKeep = RailStationReach.keep;
+    let now = Date.UTC(2026, 11, 24, 12, 0);
+    let kept: any = null;
+    RailStationReach.store = { async read() { return null; }, async merge(id, _to, _slots, n) { writes.push({ id, n: { ...(n ?? {}) } }); } };
+    RailStationReach.now = () => now;
+    RailStationReach.keep = {
+        async load() { return kept ? JSON.parse(JSON.stringify(kept)) : null; },
+        async save(saved) { kept = JSON.parse(JSON.stringify(saved)); },
+        async clear() { kept = null; },
+    };
+    RailStationReach.reset();
+    const board = (id: string) => ({ lines: { 'national-rail': { dirs: { all: { preds: [
+        { serviceId: id, stops: [{ name: 'Woking', id: '9100WOKING', st: '12:30' }] },
+    ] } } } } });
+    try {
+        RailStationReach.observe('9100WATRLMN', board('a'));
+        await RailStationReach.flush();
+        writes.length = 0;
+        // Counts wait for the day; then the server restarts twice before it comes.
+        now += 3_600_000;
+        RailStationReach.observe('9100WATRLMN', board('b'));
+        await RailStationReach.flush();
+        assert.strictEqual(writes.length, 0, 'a count alone waits');
+        await RailStationReach.keepWaiting();
+        assert.ok(kept?.pending?.['9100WATRLMN'], 'kept on shutdown');
+        RailStationReach.reset();
+        await RailStationReach.pickUp();
+        assert.ok(kept === null, 'the kept copy is deleted once picked up');
+        await RailStationReach.pickUp();
+        // The same train seen again after the restart is not counted again today.
+        RailStationReach.observe('9100WATRLMN', board('b'));
+        await RailStationReach.keepWaiting();
+        RailStationReach.reset();
+        await RailStationReach.pickUp();
+        // Not yet a day since the first write: still waiting, the restarts did not put it off.
+        now += RailStationReach.COUNTS_EVERY_MS - 3_600_000 - 1;
+        await RailStationReach.flush();
+        assert.strictEqual(writes.length, 0, 'still waiting just before the day is up');
+        now += 2;
+        await RailStationReach.flush();
+        assert.deepStrictEqual(writes.map(w => w.id), ['9100WATRLMN'], 'written when the first day is up');
+        assert.deepStrictEqual(Object.values(writes[0].n), [1], 'one train, counted once over both restarts');
+        // Nothing waiting, but what was written is still kept, so the next start knows it.
+        await RailStationReach.keepWaiting();
+        assert.deepStrictEqual(Object.keys(kept?.pending ?? {}), []);
+        assert.ok(kept?.written?.['9100WATRLMN'], 'what was written is kept');
+    } finally {
+        RailStationReach.store = origStore;
+        RailStationReach.now = origNow;
+        RailStationReach.keep = origKeep;
         RailStationReach.reset();
     }
 });

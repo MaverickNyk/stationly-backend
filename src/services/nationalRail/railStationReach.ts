@@ -190,6 +190,32 @@ export interface Reach {
     coverage: number;
 }
 
+type Waiting = { to: Record<string, number>; n: Record<string, number>; slots: Record<string, number> };
+
+/**
+ * What the reach store holds in memory between writes, kept on this machine
+ * over a restart (2026-12-27). Shutdown has about a second and a half before
+ * PM2 stops the process, too little for hundreds of Firestore writes, so the
+ * waiting counts went with it; and every restart started the hour and the day
+ * over, so on a server restarted often the counts were never written at all.
+ */
+export interface ReachWaitingStore {
+    load(): Promise<ReachWaitingSaved | null>;
+    save(saved: ReachWaitingSaved): Promise<void>;
+    clear(): Promise<void>;
+}
+export interface ReachWaitingSaved {
+    pending: Record<string, Waiting>;
+    countsDueAt: number;
+    flushAt: number;
+    counted: { day: string; keys: string[] };
+    /**
+     * The pairs and slots already written, so a restart does not take every
+     * station it sees as new and write it again within the hour.
+     */
+    written?: Record<string, { to: Record<string, number>; slots: Record<string, number> }>;
+}
+
 export class RailStationReach {
     static readonly KEEP_DAYS = 35;
     /** A pair already written is written again at most this often. */
@@ -206,6 +232,24 @@ export class RailStationReach {
 
     /** A slot already written is written again at most this often. */
     static readonly REFRESH_SLOT_MS = 20 * 3_600_000;
+
+    /**
+     * A station with only train counts to add (nothing new learned) waits this
+     * long, its counts added up in memory (2026-12-27: every train adds to
+     * every station on its route, so the hourly write rewrote every station
+     * any watched train called at, about 2,000 to 4,500 writes an hour on
+     * staging while trains ran, past the free plan's 20,000 a day). A station
+     * with a new pair or slot is written within the hour, its counts with it.
+     * On shutdown what is waiting is kept on this machine (`keepWaiting`) and
+     * picked up on the next start (`pickUp`), with when the next writes are due,
+     * so a restart neither loses counts nor puts the writes off.
+     */
+    static readonly COUNTS_EVERY_MS = 24 * 3_600_000;
+    private static countsDueAt = 0;
+    /** When the hourly write is due (0: nothing waiting). */
+    private static flushAt = 0;
+    /** Where what is waiting is kept over a restart; null keeps nothing (tests, a server not learning). */
+    static keep: ReachWaitingStore | null = null;
 
     /** Share of the week's slots needed before a "no" is trusted; 0 trusts any (env, for testing). */
     static confidentShare(): number {
@@ -294,18 +338,31 @@ export class RailStationReach {
         return added;
     }
 
-    private static schedule(): void {
+    private static schedule(delayMs = this.FLUSH_MS): void {
         if (this.timer) return;
-        this.timer = setTimeout(() => { this.timer = null; void this.flush(); }, this.FLUSH_MS);
+        this.flushAt = this.now() + delayMs;
+        this.timer = setTimeout(() => { this.timer = null; this.flushAt = 0; void this.flush(); }, delayMs);
         (this.timer as any)?.unref?.();
     }
 
     /** Writes what is waiting. A failed write is dropped: the next board seen brings it back. */
-    static async flush(): Promise<void> {
-        const batch = [...this.pending];
-        this.pending.clear();
+    /** [everything]: counts too, whatever their day (shutdown, so a restart loses none). */
+    static async flush(everything = false): Promise<void> {
+        const now = this.now();
+        if (this.countsDueAt === 0) this.countsDueAt = now + this.COUNTS_EVERY_MS;
+        const countsDue = everything || now >= this.countsDueAt;
+        if (countsDue) this.countsDueAt = now + this.COUNTS_EVERY_MS;
+        const learned = (w: { to: Record<string, number>; slots: Record<string, number> }) =>
+            Object.keys(w.to).length > 0 || Object.keys(w.slots).length > 0;
+        const batch = [...this.pending].filter(([, w]) => countsDue || learned(w));
+        for (const [stationId] of batch) this.pending.delete(stationId);
         // Ten at a time: an hour's stations are written in seconds, as a restart needs.
         for (let i = 0; i < batch.length; i += 10) await Promise.all(batch.slice(i, i + 10).map(([stationId, w]) => this.write(stationId, w)));
+        if (batch.length > 0 || this.pending.size > 0) {
+            const news = batch.filter(([, w]) => learned(w)).length;
+            console.log(`RAIL_REACH: wrote ${batch.length} station(s) (${news} learned something, ${batch.length - news} counts only); ${this.pending.size} counting until the daily write`);
+        }
+        if (this.pending.size > 0) this.schedule();
     }
 
     private static async write(stationId: string, w: { to: Record<string, number>; n: Record<string, number>; slots: Record<string, number> }): Promise<void> {
@@ -423,7 +480,72 @@ export class RailStationReach {
     static start(): void {
         if (this.started || !this.learning) return;
         this.started = true;
+        void this.pickUp();
         PredictionCache.onStored((id, payload) => this.observe(id, payload));
+    }
+
+    /**
+     * Shutdown: what is waiting, kept on this machine in one local write (fast
+     * enough for the moment shutdown has), not written to Firestore. Never throws.
+     */
+    static async keepWaiting(): Promise<void> {
+        if (!this.keep || (this.pending.size === 0 && this.known.size === 0)) return;
+        try {
+            const written: NonNullable<ReachWaitingSaved['written']> = {};
+            for (const [id, k] of this.known) written[id] = { to: k.to, slots: k.slots };
+            await this.keep.save({
+                pending: Object.fromEntries(this.pending),
+                countsDueAt: this.countsDueAt,
+                flushAt: this.flushAt,
+                counted: { day: this.counted.day, keys: [...this.counted.keys] },
+                written,
+            });
+            console.log(`RAIL_REACH: kept ${this.pending.size} station(s) waiting and ${this.known.size} known on this machine for the next start`);
+        } catch (e: any) {
+            console.warn(`RAIL_REACH: could not keep what was waiting: ${e?.message ?? e}`);
+        }
+    }
+
+    /**
+     * Start: takes back what the last shutdown kept, deleting the kept copy
+     * first so it is never added twice, and keeps the write times it had.
+     * Never throws.
+     */
+    static async pickUp(): Promise<void> {
+        if (!this.keep) return;
+        let saved: ReachWaitingSaved | null = null;
+        try {
+            saved = await this.keep.load();
+            if (saved) await this.keep.clear();
+        } catch (e: any) {
+            console.warn(`RAIL_REACH: could not pick up what was waiting: ${e?.message ?? e}`);
+            return;
+        }
+        if (!saved || typeof saved.pending !== 'object') return;
+        // What was written before: never read as fresh (readAt 0), so get() still reads the stored doc.
+        for (const [id, w] of Object.entries(saved.written ?? {})) {
+            const k = this.known.get(id) ?? { to: {}, n: {}, slots: {}, timetable: false, readAt: 0 };
+            for (const [to, at] of Object.entries(w?.to ?? {})) k.to[to] = Math.max(k.to[to] ?? 0, at);
+            for (const [slot, at] of Object.entries(w?.slots ?? {})) k.slots[slot] = Math.max(k.slots[slot] ?? 0, at);
+            this.known.set(id, k);
+        }
+        let stations = 0;
+        for (const [stationId, w] of Object.entries(saved.pending)) {
+            const into = this.waiting(stationId);
+            for (const [id, at] of Object.entries(w?.to ?? {})) into.to[id] = Math.max(into.to[id] ?? 0, at);
+            for (const [id, k] of Object.entries(w?.n ?? {})) into.n[id] = (into.n[id] ?? 0) + k;
+            for (const [slot, at] of Object.entries(w?.slots ?? {})) into.slots[slot] = Math.max(into.slots[slot] ?? 0, at);
+            stations++;
+        }
+        const now = this.now();
+        if (saved.countsDueAt > 0) this.countsDueAt = saved.countsDueAt;
+        if (saved.counted?.day === new Date(now).toISOString().slice(0, 10)) {
+            if (this.counted.day !== saved.counted.day) this.counted = { day: saved.counted.day, keys: new Set() };
+            for (const key of saved.counted.keys ?? []) this.counted.keys.add(key);
+        }
+        if (this.timer) { clearTimeout(this.timer); this.timer = null; }
+        if (this.pending.size > 0) this.schedule(Math.max(1000, (saved.flushAt || now + this.FLUSH_MS) - now));
+        console.log(`RAIL_REACH: picked up ${stations} station(s) waiting and ${Object.keys(saved.written ?? {}).length} known from before the restart`);
     }
 
     /** Tests only. */
@@ -432,6 +554,8 @@ export class RailStationReach {
         this.known.clear();
         this.pending.clear();
         this.counted = { day: '', keys: new Set() };
+        this.countsDueAt = 0;
+        this.flushAt = 0;
         if (this.timer) { clearTimeout(this.timer); this.timer = null; }
     }
 }

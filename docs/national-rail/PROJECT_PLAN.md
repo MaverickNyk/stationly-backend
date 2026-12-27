@@ -1668,3 +1668,9 @@ version floor or `isRailId`, and no rail text reaches a TfL-only account.
   spent (`RESOURCE_EXHAUSTED`): Apple IAP and a receipt resend. Re-run after
   the 08:00 reset.
 
+### 2026-12-27: plate pictures for the two-line logos (staging)
+
+- **Owner:** "why no icons for CrossCountry and Northern; make sure all train companies' icons load well".
+- Two-line logos read as a smudge on the 22 dp company plates, so they showed as names. Each now has a plate picture cut from its own logo (`public/icons/operators/*-plate.png`, `plateLogo` in `railOperators.data.ts`, `plateLogoUrl` served, list version 6): Northern's one-line wordmark (without "GBR" and its grey box; also its amber board lettering now), and the symbol beside the name for TransPennine, Avanti, West Midlands, South Western, Transport for Wales, Caledonian Sleeper and Heathrow Express. Island Line uses SWR's arrow.
+- Still names: Grand Central (its logo file is too small for a clean roundel), CrossCountry and Greater Anglia (not on Wikimedia; their own sites answer 403 to automated requests, so the files need to be supplied by hand).
+

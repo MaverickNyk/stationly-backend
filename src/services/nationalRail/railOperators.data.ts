@@ -5,7 +5,7 @@
  * when one changes so clients refetch (adding a first logo needs no bump).
  * Sources: Wikimedia, 2026-12-15; South Western Railway, Great Northern, Grand
  * Central, Heathrow Express and Caledonian Sleeper from their own sites,
- * 2026-12-16. Still named in words: CrossCountry and Greater Anglia (their sites
+ * 2026-12-16. Plate pictures (`*-plate.png`) cut from those logos, 2026-12-27. Still named in words: CrossCountry and Greater Anglia (their sites
  * refuse automated requests) and Island Line (part of South Western Railway).
  */
 export interface RailOperatorRow {
@@ -25,12 +25,20 @@ export interface RailOperatorRow {
      * every company's letters the same size by it.
      */
     boardLetters?: number;
+    /**
+     * The picture for the small company plates (station picker rows, station
+     * settings), where `logo` would not read (2026-12-27): a one-line wordmark
+     * (Northern's, without "GBR" and its grey box) drawn alone when `compact`,
+     * or the company's symbol, square, drawn with the name beside it. Cut from
+     * `logo`. Left out where `logo` does for plates too.
+     */
+    plateLogo?: string;
     /** A one-line wordmark that still reads at row size (about 11 dp); stacked logos and roundels show the name instead. */
     compact?: boolean;
 }
 
 export const RAIL_OPERATORS: { version: string; operators: RailOperatorRow[] } = {
-    "version": "5",
+    "version": "9",
     "operators": [
         {
             "code": "AW",
@@ -41,7 +49,8 @@ export const RAIL_OPERATORS: { version: string; operators: RailOperatorRow[] } =
             "logoHeight": 98,
             "logoSource": "https://commons.wikimedia.org/wiki/File:Transport_wales_logo18.svg",
             "logoLicence": "Public domain",
-            "compact": false
+            "compact": false,
+            "plateLogo": "AW-plate.png"
         },
         {
             "code": "CC",
@@ -75,7 +84,8 @@ export const RAIL_OPERATORS: { version: string; operators: RailOperatorRow[] } =
             "logoHeight": 96,
             "logoSource": "https://www.sleeper.scot/media/jbbnvbbg/unnamed.png",
             "logoLicence": "Company trademark, from its own site",
-            "compact": false
+            "compact": false,
+            "plateLogo": "CS-plate.png"
         },
         {
             "code": "EM",
@@ -179,12 +189,14 @@ export const RAIL_OPERATORS: { version: string; operators: RailOperatorRow[] } =
             "logoHeight": 96,
             "logoSource": "https://www.heathrowexpress.com/images/dark-hex-company-logo.svg",
             "logoLicence": "Company trademark, from its own site",
-            "compact": false
+            "compact": false,
+            "plateLogo": "HX-plate.png"
         },
         {
             "code": "IL",
             "name": "Island Line",
-            "color": "#1E73BE"
+            "color": "#1E73BE",
+            "plateLogo": "SW-plate.png"
         },
         {
             "code": "LD",
@@ -225,7 +237,8 @@ export const RAIL_OPERATORS: { version: string; operators: RailOperatorRow[] } =
             "logoHeight": 125,
             "logoSource": "https://en.wikipedia.org/wiki/File:West_Midlands_Railway_full_logo.svg",
             "logoLicence": "Fair use",
-            "compact": false
+            "compact": false,
+            "plateLogo": "LM-plate.png"
         },
         {
             "code": "LO",
@@ -258,7 +271,9 @@ export const RAIL_OPERATORS: { version: string; operators: RailOperatorRow[] } =
             "logoHeight": 105,
             "logoSource": "https://commons.wikimedia.org/wiki/File:GBR_Northern_Trains_Logo.svg",
             "logoLicence": "Public domain",
-            "compact": false
+            "compact": true,
+            "plateLogo": "NT-plate.png",
+            "boardLogo": "NT-board.png"
         },
         {
             "code": "SE",
@@ -302,7 +317,8 @@ export const RAIL_OPERATORS: { version: string; operators: RailOperatorRow[] } =
             "logoHeight": 96,
             "logoSource": "https://www.southwesternrailway.com/Assets/img/SWR-logo.svg",
             "logoLicence": "Company trademark, from its own site",
-            "compact": false
+            "compact": false,
+            "plateLogo": "SW-plate.png"
         },
         {
             "code": "TL",
@@ -324,7 +340,8 @@ export const RAIL_OPERATORS: { version: string; operators: RailOperatorRow[] } =
             "logoHeight": 125,
             "logoSource": "https://en.wikipedia.org/wiki/File:TransPennineExpress.svg",
             "logoLicence": "PD",
-            "compact": false
+            "compact": false,
+            "plateLogo": "TP-plate.png"
         },
         {
             "code": "VT",
@@ -335,7 +352,8 @@ export const RAIL_OPERATORS: { version: string; operators: RailOperatorRow[] } =
             "logoHeight": 113,
             "logoSource": "https://en.wikipedia.org/wiki/File:Avanti_West_Coast_Logo.svg",
             "logoLicence": "PD",
-            "compact": false
+            "compact": false,
+            "plateLogo": "VT-plate.png"
         },
         {
             "code": "XC",

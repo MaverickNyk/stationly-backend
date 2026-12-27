@@ -33,6 +33,8 @@ export class RailOperatorsController {
                 logoUrl: o.logo ? `${base}/icons/operators/${o.logo}?v=${data.version}` : null,
                 // For a board that draws it in one colour; null where logoUrl does for both.
                 boardLogoUrl: o.boardLogo ? `${base}/icons/operators/${o.boardLogo}?v=${data.version}` : null,
+                // For the small company plates; null where logoUrl does for plates too.
+                plateLogoUrl: o.plateLogo ? `${base}/icons/operators/${o.plateLogo}?v=${data.version}` : null,
                 // How much of that mark's height its letters take, so a client can draw every company's the same size.
                 boardLetters: o.boardLetters ?? 1,
                 logoWidth: o.logoWidth ?? null,

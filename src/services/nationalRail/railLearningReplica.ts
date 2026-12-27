@@ -13,11 +13,14 @@
  * read and write Firestore as before, and its own writes would only echo back.
  */
 import { LocalDbService } from '../localDbService';
-import { RailStationOperators, opsOf } from './railStationOperators';
-import { RailStationReach, reachDocOf } from './railStationReach';
+import { RailStationOperators, opsOf, IndexSnapshotStore } from './railStationOperators';
+import { RailStationReach, reachDocOf, ReachWaitingStore, ReachWaitingSaved } from './railStationReach';
 
 export const LEARNING_COLLECTIONS = ['railStationOperators', 'railStationReach'] as const;
 export type LearningCollection = typeof LEARNING_COLLECTIONS[number];
+const INDEX_ROW = '_operatorsIndex';
+/** The reach store's waiting counts, kept over a restart. */
+const WAITING_ROW = '_reachWaiting';
 
 export class RailLearningReplica {
     static readonly docs: Record<LearningCollection, Map<string, any>> = {
@@ -51,6 +54,42 @@ export class RailLearningReplica {
             merge: async () => {},
         };
     }
+
+    /**
+     * The operators index kept in SQLite on a server that learns (staging), so a
+     * restart reads only the stations changed since (2026-12-27). One row in
+     * `rail_learning` under its own collection name, which [loadLocal] skips.
+     */
+    static readonly indexSnapshot: IndexSnapshotStore = {
+        load: async () => {
+            const row = await LocalDbService.get<{ raw_data: string }>(
+                'SELECT raw_data FROM rail_learning WHERE collection = ? AND id = ?', [INDEX_ROW, INDEX_ROW]);
+            if (!row) return null;
+            const d = JSON.parse(row.raw_data);
+            if (typeof d?.newest !== 'number' || typeof d?.fullAt !== 'number' || typeof d?.index !== 'object') return null;
+            return { index: new Map(Object.entries(d.index as Record<string, Record<string, number>>)), newest: d.newest, fullAt: d.fullAt };
+        },
+        save: async ({ index, newest, fullAt }) => {
+            await LocalDbService.run('INSERT OR REPLACE INTO rail_learning (collection, id, raw_data) VALUES (?, ?, ?)',
+                [INDEX_ROW, INDEX_ROW, JSON.stringify({ index: Object.fromEntries(index), newest, fullAt })]);
+        },
+    };
+
+    /** The reach store's waiting counts over a restart (learning servers): one row, read once and deleted. */
+    static readonly reachWaiting: ReachWaitingStore = {
+        load: async () => {
+            const row = await LocalDbService.get<{ raw_data: string }>(
+                'SELECT raw_data FROM rail_learning WHERE collection = ? AND id = ?', [WAITING_ROW, WAITING_ROW]);
+            return row ? JSON.parse(row.raw_data) as ReachWaitingSaved : null;
+        },
+        save: async saved => {
+            await LocalDbService.run('INSERT OR REPLACE INTO rail_learning (collection, id, raw_data) VALUES (?, ?, ?)',
+                [WAITING_ROW, WAITING_ROW, JSON.stringify(saved)]);
+        },
+        clear: async () => {
+            await LocalDbService.run('DELETE FROM rail_learning WHERE collection = ? AND id = ?', [WAITING_ROW, WAITING_ROW]);
+        },
+    };
 
     static async apply(name: LearningCollection, id: string, data: any): Promise<void> {
         this.docs[name].set(id, data);
