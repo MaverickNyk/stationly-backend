@@ -1,6 +1,6 @@
 import { WebSocket } from 'ws';
 import { PredictionCache } from './predictionCache';
-import { forStream } from './nationalRail/railStream';
+import { forStream, withHeldTail, HELD_TAIL_MAX_AGE_MS } from './nationalRail/railStream';
 import { RailBoardService } from './nationalRail/railBoardService';
 import { RailSwitch } from './nationalRail/railSwitch';
 
@@ -190,6 +190,14 @@ export class StationStreamHub {
         //    store after the send would ship unstamped departures to every
         //    streaming client while the cached copy had them — the board and the
         //    live stream would filter differently. Keep this line first.
+        // A rail board that is only its head (its full list could not be
+        // fetched) keeps the held trains after it, in the cache and in what is
+        // sent (railStream.withHeldTail). Before the store, which stamps the
+        // object the frame is serialised from.
+        if ((payload as any)?.trimmed === true) {
+            const age = PredictionCache.ageOf(id);
+            if (age !== null && age <= HELD_TAIL_MAX_AGE_MS) withHeldTail(payload, PredictionCache.getLatest(id));
+        }
         const accepted = PredictionCache.set(id, payload as any, source);
         if (!accepted) return -1;
 

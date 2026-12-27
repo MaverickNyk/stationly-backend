@@ -1801,3 +1801,38 @@ async function main() {
     process.exit(failed ? 1 : 0);
 }
 main();
+
+// ── A board that is only its head keeps the held trains after it (PR #94 re-review, P1) ──
+
+test('trimmed board: joined to the held one, which keeps its later trains (2026-12-27)', () => {
+    const { withHeldTail } = require('../services/nationalRail/railStream');
+    const pred = (id: string) => ({ destId: 'x', displayName: id, platform: '', eta: '', serviceId: id });
+    const board = (ids: string[], extra: any = {}) => ({
+        id: '9100WATRLMN', name: 'London Waterloo', lut: 'now',
+        lines: { 'national-rail': { id: 'national-rail', name: 'National Rail', dirs: { all: { preds: ids.map(pred) } } } },
+        ...extra,
+    });
+    const ids = (b: any) => b.lines['national-rail'].dirs.all.preds.map((p: any) => p.serviceId);
+    const held = board(['a', 'b', 'c', 'd', 'e'], { coversUntil: '2026-12-27T22:00:00Z' });
+
+    const head = board(['b', 'c2', 'c'], { trimmed: true });
+    assert.strictEqual(withHeldTail(head, held), true, 'joined');
+    assert.deepStrictEqual(ids(head), ['b', 'c2', 'c', 'd', 'e'], 'its trains, then the held ones after its last');
+    assert.strictEqual(head.trimmed, undefined, 'a whole board again');
+    assert.strictEqual(head.coversUntil, '2026-12-27T22:00:00Z', 'with the held reach');
+
+    const stranger = board(['x', 'y'], { trimmed: true });
+    assert.strictEqual(withHeldTail(stranger, held), false, 'no train in common: left alone');
+    assert.strictEqual(stranger.trimmed, true, 'and still says it is short');
+    assert.strictEqual(withHeldTail(board(['b'], { trimmed: true }), undefined), false, 'nothing held: left alone');
+    const whole = board(['b']);
+    assert.strictEqual(withHeldTail(whole, held), false, 'a whole board is never joined');
+    assert.deepStrictEqual(ids(whole), ['b']);
+});
+
+test('trimmed board: the transform says so when the full list was not fetched (2026-12-27)', () => {
+    const b: any = { generatedAt: '2026-12-27T18:00:00Z', crs: 'WAT', locationName: 'London Waterloo', trainServices: [] };
+    assert.strictEqual(transformBoard(b, '9100WATRLMN', () => undefined).trimmed, undefined, 'a whole board never does');
+    b.partial = true;
+    assert.strictEqual(transformBoard(b, '9100WATRLMN', () => undefined).trimmed, true);
+});

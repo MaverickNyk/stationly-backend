@@ -175,6 +175,10 @@ export class RailBoardService {
             }
         } else if (isBusy(board, ROWS)) {
             const plain = await extra(call('GetDepartureBoard', 'numRows=40'));
+            // Its first ten trains alone, said to be so: published as the whole
+            // board they wiped every later train from the cache and the apps
+            // (PR #94 re-review, P1).
+            if (!plain) board.partial = true;
             if (plain) {
                 mergeBoards(board, plain);
                 // One after another, each from the first train still without its

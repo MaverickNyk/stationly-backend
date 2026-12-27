@@ -34,6 +34,12 @@ export interface LdbwsBoard {
     trainServices?: LdbwsService[]; busServices?: LdbwsService[]; ferryServices?: LdbwsService[];
     /** Not LDBWS's: every train due before this (epoch ms) is on the board. Set by railBoardService; absent when the list was cut short. */
     coversUntil?: number;
+    /**
+     * Not LDBWS's: only the first ten trains, because the full list could not be
+     * fetched (railBoardService, LdbwsRestSource). The payload then says
+     * `trimmed`, so the trains held after these are kept (PR #94 re-review, P1).
+     */
+    partial?: true;
 }
 
 export type RailStatus = 'ON_TIME' | 'EXPECTED' | 'DELAYED' | 'CANCELLED' | 'NO_REPORT';
@@ -76,6 +82,13 @@ export interface RailStationPayload {
     messages?: Array<{ text: string }>;
     /** Every train due before this is here; absent when the list was cut short. What lets the app say "No more trains tonight" and mean it. */
     coversUntil?: string;
+    /**
+     * Only the head of the board: the trains after these were not fetched (or,
+     * on the Syncer's FCM copy, did not fit). The backend joins it to the board
+     * it holds (railStream.withHeldTail); an app keeps the trains it holds after
+     * the last one here (RailPush.isPush). Absent on a whole board.
+     */
+    trimmed?: true;
 }
 
 export const RAIL_LINE_ID = 'national-rail';
@@ -102,7 +115,11 @@ export function transformBoard(board: LdbwsBoard, stationId: string, resolve: Cr
         const item = transformService(svc, type, stdMs, generated!, stationId, resolve);
         if (item) rows.push({ item, sortMs: stdMs });
     }
-    rows.sort((a, b) => a.sortMs - b.sortMs || (a.item.serviceId ?? '').localeCompare(b.item.serviceId ?? ''));
+    // Ties by service id in plain code-unit order, never localeCompare: ids mix
+    // cases and + / =, which a locale orders differently from the Syncer's twin
+    // (NationalRailBoardTransform, String.compareTo). Syncer PR #94 review.
+    const byId = (x: string, y: string) => (x < y ? -1 : x > y ? 1 : 0);
+    rows.sort((a, b) => a.sortMs - b.sortMs || byId(a.item.serviceId ?? '', b.item.serviceId ?? ''));
 
     const payload: RailStationPayload = {
         id: stationId,
@@ -113,6 +130,7 @@ export function transformBoard(board: LdbwsBoard, stationId: string, resolve: Cr
     const messages = rankNotices((board.nrccMessages ?? []).map(m => stripHtml(m.Value ?? '')).filter(t => t.length > 0));
     if (messages.length) payload.messages = messages.map(text => ({ text }));
     if (board.coversUntil) payload.coversUntil = isoUtc(board.coversUntil);
+    if (board.partial) payload.trimmed = true;
     return payload;
 }
 
@@ -182,7 +200,8 @@ function transformService(svc: LdbwsService, type: 'train' | 'bus' | 'ferry', st
             callsKnown = true;
             if (isCrs(cp.crs)) callsPublic = true;
             const name = placeName((cp.locationName ?? '').trim(), cp.crs);
-            if (name && cp.st) {
+            // A blank time is no time, in both twins (Syncer PR #94 review).
+            if (name && cp.st && String(cp.st).trim()) {
                 const stopId = cp.crs ? resolve(cp.crs) : undefined;
                 const stop: RailStop = stopId ? { name, id: stopId, st: String(cp.st).trim() } : { name, st: String(cp.st).trim() };
                 const et = String(cp.et ?? '').trim();

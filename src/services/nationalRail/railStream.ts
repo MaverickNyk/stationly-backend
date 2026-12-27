@@ -41,3 +41,34 @@ export function forStream<T>(naptanId: string, payload: T): T {
         lines: { ...p.lines, [RAIL_LINE_ID]: { ...line, dirs: { ...line.dirs, [RAIL_DIRECTION_ID]: { ...line.dirs[RAIL_DIRECTION_ID], preds: lighter } } } },
     } as T;
 }
+
+/** How old a held board may be and still give a trimmed one its later trains. */
+export const HELD_TAIL_MAX_AGE_MS = 30 * 60_000;
+
+/**
+ * A trimmed rail board joined to the one held: its trains first, then the held
+ * trains after the last of them that it does not carry. Only the head of a busy
+ * board comes when its full list cannot be fetched (railBoardService,
+ * LdbwsRestSource), and stored as the whole board it wiped trains 11 to 40
+ * from the cache and from every app it reached (PR #94 re-review, P1).
+ *
+ * Changes [payload] in place and returns true when joined: it is then a whole
+ * board again (no `trimmed`) and keeps the held `coversUntil`. Left alone
+ * (still `trimmed`) when nothing is held, or the held board shares no train
+ * with it, as after a long gap.
+ */
+export function withHeldTail(payload: any, held: any): boolean {
+    if (payload?.trimmed !== true) return false;
+    const mine: RailPredictionItem[] | undefined = payload?.lines?.[RAIL_LINE_ID]?.dirs?.[RAIL_DIRECTION_ID]?.preds;
+    const theirs: RailPredictionItem[] | undefined = held?.lines?.[RAIL_LINE_ID]?.dirs?.[RAIL_DIRECTION_ID]?.preds;
+    if (!Array.isArray(mine) || !Array.isArray(theirs) || !mine.length || !theirs.length) return false;
+    const ids = new Set(mine.map(t => t.serviceId).filter(Boolean));
+    let last = -1;
+    theirs.forEach((t, i) => { if (t.serviceId && ids.has(t.serviceId)) last = i; });
+    if (last < 0) return false;
+    const tail = theirs.slice(last + 1).filter(t => !t.serviceId || !ids.has(t.serviceId));
+    payload.lines[RAIL_LINE_ID].dirs[RAIL_DIRECTION_ID].preds = [...mine, ...tail];
+    delete payload.trimmed;
+    if (held?.coversUntil) payload.coversUntil = held.coversUntil;
+    return true;
+}

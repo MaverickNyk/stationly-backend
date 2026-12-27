@@ -62,6 +62,13 @@ Syncer makes no calls (`[NR] Switched OFF by the backend`) until a reply says
 longer has a Syncer spending the quota on boards it drops (code review,
 2026-12-22).
 
+A reply with no `rail` at all comes from a backend older than National Rail,
+which takes no rail boards, and counts as `false`. So rolling the backend back
+alone also stops the Syncer's rail calls at its next batch. Turning the flag
+off first is still the clean order: it stops rail everywhere at once and says
+why in the log (PR #94 re-review, 2026-12-27). At start, a backend that is not
+listening yet is asked again after 10 seconds, not a minute.
+
 A "no" does not wear off. While rail is off the Syncer sends no rail
 batches, so at night, or with only rail stations subscribed, no TfL batch
 comes to renew the answer either; an old "no" once counted for nothing and
@@ -514,7 +521,9 @@ The Syncer logs every cycle:
   peak. The backend's own fetch asks again the same way (`isSpikeArrest`).
 - Backend: `pm2 logs stationly-backend`. Flag edits log `FLAGS: ... by <name>`.
 - Android FCM size: rail pushes are trimmed under 3,800 bytes
-  (`RailFcmTrim`), stops first, then later trains, then messages down to one.
+  (`RailFcmTrim`), stops first, then later trains, then messages down to one
+  short one. FCM holds a rail push 15 minutes for a phone it cannot reach (TfL:
+  90 s), the length of the rail phone heartbeat.
   A trimmed push carries `"trimmed": true`, and the app then refreshes only
   the head of the board it holds. When the trains it holds past a push run
   short, the phone fetches the full board from the backend (at most once per

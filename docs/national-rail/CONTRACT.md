@@ -256,11 +256,18 @@ messages = [{ "text": "…", "severity": "info" }]               station message
 coversUntil = "2026-12-17T05:25:00.000Z"                       optional, see below
 ```
 
-`trimmed` (boolean, FCM copies only): `true` on a push cut down to fit FCM's
-4 KB (Syncer `RailFcmTrim`: stops dropped, then the latest trains, then
-messages down to one). The app then refreshes the head of the board it holds
-and keeps the rest; it never takes such a copy for the whole board. Absent on
-the full payload (live stream, backend cache, REST). Apps that predate the
+`trimmed` (boolean): `true` on a payload that is only the head of the board.
+Two causes:
+- a push cut down to fit FCM's 4 KB (Syncer `RailFcmTrim`: stops dropped,
+  then the latest trains, then messages down to one short one, never none);
+- a busy board whose full list could not be fetched for a while, so only its
+  first ten trains came (Syncer `LdbwsRestSource`, backend `railBoardService`).
+
+The app then refreshes the head of the board it holds and keeps the rest; it
+never takes such a copy for the whole board. The backend joins the second kind
+to the board it holds before caching or streaming it (`railStream.withHeldTail`),
+so REST and the live stream normally carry a whole board, and `trimmed` only
+when nothing usable was held. Apps that predate the
 field guess the same from "no train has stops", except a train placed by its
 stops alone (a Eurostar), which keeps its stops in a push.
 
