@@ -102,6 +102,28 @@ test('strikes page: a block whose text is missing fails the parse, so the last g
     assert.strictEqual(parseTflStrikesDocument(tflPage(['<div data-fs-style="format.h2">First</div><p>a</p>', '$22'])), null);
 });
 
+/** A page from a raw RSC stream, for shapes tflPage can't make (it always writes valid JSON). */
+function rawTflPage(stream: string): string {
+    return `<title>Strikes</title><script>self.__next_f.push([1,${JSON.stringify(stream)}])</script>`;
+}
+
+test('strikes page: a block that is not valid JSON fails the parse, so the last good copy stays', () => {
+    const stream = '5:[{"name":"st_content","value":"<div data-fs-style=\\"format.h2\\">First</div><p>a</p>"},'
+        + '{"name":"st_content","value":"<p>bad \\q escape</p>"}]\n';
+    assert.strictEqual(parseTflStrikesDocument(rawTflPage(stream)), null);
+});
+
+test('strikes page: a text row right after a JSON row and its newline is read', () => {
+    const html = '<div data-fs-style="format.h2">Strike dates</div><p>b</p>';
+    const stream = '5:[{"name":"st_content","value":"$22"}]\n' + `22:T${Buffer.byteLength(html).toString(16)},${html}`;
+    assert.deepStrictEqual(parseTflStrikesDocument(rawTflPage(stream))?.sections.map((s) => s.heading), ['Strike dates']);
+});
+
+test('strikes page: with no st_content blocks the text chunks are still used, as before', () => {
+    const doc = parseTflStrikesDocument(tflPage([], { 21: '<div data-fs-style="format.h2">Strike dates</div><p>a</p>' }));
+    assert.deepStrictEqual(doc?.sections.map((s) => s.heading), ['Strike dates']);
+});
+
 test('classify: good service is green and sorts last, unknown is amber', () => {
     assert.strictEqual(LineSeverityService.classify('Good Service').tone, 'green');
     assert.strictEqual(LineSeverityService.classify(undefined).rank, 2000);

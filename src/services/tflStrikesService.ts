@@ -245,6 +245,12 @@ export function parseTflCmsBlock(html: string): StrikeSection[] {
  * Text rows of a Next.js RSC stream, by id: `21:T1a4,<text>`. The hex number is the
  * text's length in UTF-8 bytes, and nothing separates it from the next row, so the
  * length is the only safe way to find where it ends.
+ *
+ * Relies on the React Flight format: every other row (`5:[...]`) ends with `\n`, so
+ * a text row starts either right after another text row or right after a newline.
+ * We don't look for `id:T` anywhere else, because that text can turn up inside a
+ * JSON row and would cut a real text short. If TfL ever broke the format, the
+ * missed chunk shows up as a missing block and the parse fails safe (last good copy).
  */
 function readTextChunks(stream: string): Map<string, string> {
     const chunks = new Map<string, string>();
@@ -318,11 +324,17 @@ export function parseTflStrikesDocument(
             }
             if (body) blocks.push(body);
         } catch {
-            // Skip malformed block
+            // Same rule as a missing block: a block we can't read could be the strike
+            // dates, so keep the last good copy rather than publish a page without them.
+            console.warn('STRIKES: ⚠️ TfL block is not valid JSON; not using this copy.');
+            return null;
         }
     }
 
-    if (blocks.length === 0) {
+    if (blocks.length === 0 && textChunks.size > 0) {
+        // No st_content blocks: TfL may have renamed the field. This guess misses short
+        // inline notices and may pick up other text, so say so loudly in the logs.
+        console.warn(`STRIKES: ⚠️ No st_content blocks on the TfL page; guessing from ${textChunks.size} text chunk(s). Check the page format.`);
         for (const body of textChunks.values()) {
             if (body.includes('data-fs-style="format.h2"') || body.includes('<p>')) blocks.push(body);
         }
