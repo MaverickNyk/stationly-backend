@@ -1,13 +1,16 @@
+import { RailBannerService, bannerFlagOn } from './railBannerService';
 import { getBaseUrl, getWebUrl, isStaging } from '../utils/formatters';
 import { assetUrl } from './assetVersionService';
 import { WhatsNewService } from './whatsNewService';
 import { ReviewAskService } from './reviewAskService';
 import { SupportMoneyConfigService } from './supportMoneyConfigService';
 import { FeatureFlagService } from './featureFlagService';
+import { flagsFor, railAwareClient, railModeAllowed } from './nationalRailGate';
 import { DirectionSignService } from './directionSignService';
 import { NotificationPolicyService } from './notificationPolicyService';
 import { LineSeverityService } from './lineSeverityService';
 import { LinePaletteService } from './linePaletteService';
+import { BANK_HOLIDAYS_EW } from '../utils/bankHolidays';
 
 export interface SduiValidation {
     required?: boolean;
@@ -142,6 +145,20 @@ export interface SduiLayout {
     loadingMessage?: string;
     successMessage?: string;
     components: SduiComponent[];
+}
+
+/**
+ * The home config's strings without the National Rail wording, for a build
+ * that cannot show National Rail (`railAwareClient`: older, unknown, or under
+ * the version floor). About 220 keys, 11.6 KB of every response, that such a
+ * build never reads (code review, 2026-12-26). The `flag.*` keys stay: every
+ * build reads its flags, and theirs are off for it anyway. So do the keys
+ * production served before National Rail (`station.mode.*`, the mode names):
+ * a served key is never taken away from a build that already reads it.
+ */
+export function withoutRailStrings(strings: Record<string, string>): Record<string, string> {
+    return Object.fromEntries(Object.entries(strings).filter(([k]) =>
+        k.startsWith('flag.') || k.startsWith('station.mode.') || !/rail/i.test(k)));
 }
 
 export class SduiService {
@@ -419,10 +436,22 @@ export class SduiService {
     }
 
     /**
-     * About Stationly — static content for the profile About section
+     * About Stationly, the profile's About section. Where this app offers
+     * National Rail (`railModeAllowed`: rail on for the server and this
+     * platform, the mode offered, a build that can show it), the first line
+     * names it and the credits carry National Rail Enquiries' own, as its
+     * times are on the boards. The Crown copyright year is this year's.
      */
-    static getAboutLayout(): SduiLayout {
+    static getAboutLayout(clientHeader?: string, uid?: string): SduiLayout {
         const webUrl = getWebUrl();
+        const rail = railModeAllowed(clientHeader, flagsFor(uid));
+        const year = new Date().getFullYear();
+        const about = rail
+            ? "Real-time departures at your fingertips. Track buses, tubes, DLR, Overground and National Rail trains, all from one board."
+            : "Real-time London transport departures at your fingertips. Track buses, tubes, DLR and Overground, all from one board.";
+        const credits = rail
+            ? `Powered by TfL Open Data. Train times powered by National Rail Enquiries. Contains OS data \u00a9 Crown copyright and database rights ${year}. TfL, National Rail and the UK Government do not endorse this app.`
+            : `Powered by TfL Open Data. Contains OS data \u00a9 Crown copyright and database rights ${year}. Neither TfL nor the UK Government endorse this app.`;
         return {
             id: "about_screen",
             title: "About",
@@ -432,7 +461,7 @@ export class SduiService {
                     type: "card",
                     id: "about_info",
                     title: "Stationly",
-                    body: "Real-time London transport departures at your fingertips. Track buses, tubes, DLR and Overground, all from one board.",
+                    body: about,
                     style: "brand"
                 },
                 {
@@ -449,7 +478,7 @@ export class SduiService {
                 {
                     type: "card",
                     id: "acknowledgements",
-                    body: "Powered by TfL Open Data. Contains OS data \u00a9 Crown copyright and database rights 2025. Neither TfL nor the UK Government endorse this app.",
+                    body: credits,
                     style: "subtle"
                 }
             ]
@@ -626,15 +655,16 @@ export class SduiService {
      * Flat string map controlling all hardcoded labels in the home / empty-state / explore UI.
      * Update any value here and it takes effect on next app launch — no app update required.
      */
-    static getHomeConfig(platform?: 'ios' | 'android' | 'web' | 'unknown' | string): object {
+    /** [uid]: the signed-in caller (`optionalUid`), for the flags on for their account first. */
+    static getHomeConfig(platform?: 'ios' | 'android' | 'web' | 'unknown' | string, clientHeader?: string, uid?: string): object {
         const isAndroid = (platform ?? '').trim().toLowerCase() === 'android';
-        return {
+        const config = {
             id: "home_config",
             strings: {
                 // Empty state screen
                 "empty.title":    "Your board is empty",
-                "empty.subtitle": "Pick a station and we\u2019ll show you live\ndepartures \u2014 just like the real board.",
-                "empty.cta":      "Set Up My Board",
+                "empty.subtitle": "Pick a station and we\u2019ll show you live\ndepartures, just like the real board.",
+                "empty.cta":      "Set up my board",
                 "empty.chips":    "Tube,Bus,DLR,Overground",
                 "empty.footer":   "Powered by TfL Open Data",
                 // Summary header
@@ -655,11 +685,14 @@ export class SduiService {
                 "explore.fares.peak.title":              "Peak Hours",
                 "explore.fares.peak.subtitle_prefix":    "Pricier fares · until ",
                 "explore.fares.offpeak.title":           "Off-Peak",
+                // Beside National Rail stations, whose off-peak hours differ.
+                "explore.fares.peak.title_tfl":          "TfL Peak",
+                "explore.fares.offpeak.title_tfl":       "TfL Off-Peak",
                 "explore.fares.offpeak.subtitle_prefix": "Cheaper fares · until ",
                 "explore.fares.dialog.title.peak":       "Rush hour for your wallet too.",
                 "explore.fares.dialog.title.offpeak":    "You’re riding cheap.",
-                "explore.fares.dialog.body.peak":        "Tap in right now and you’ll pay TfL’s peak fare. Prices drop at 09:30 (or at 19:00 in the evening) — and weekends are always off-peak.\n\nPeak windows are Mon–Fri, 06:30–09:30 and 16:00–19:00. Same trains either side, just a few quid lighter outside the window.",
-                "explore.fares.dialog.body.offpeak":     "Right now London’s letting you off easy — every Tube tap is at the off-peak rate.\n\nPeak fares only apply Mon–Fri, 06:30–09:30 and 16:00–19:00. Weekends and bank holidays are off-peak all day. Same trains, less money. Stationly approves.",
+                "explore.fares.dialog.body.peak":        "Tap in right now and you’ll pay TfL’s peak fare. Prices drop at 09:30 (or at 19:00 in the evening), and weekends are always off-peak.\n\nPeak windows are Monday to Friday, 06:30 to 09:30 and 16:00 to 19:00. Same trains either side, just a few quid lighter outside the window.",
+                "explore.fares.dialog.body.offpeak":     "Right now London’s letting you off easy: every Tube tap is at the off-peak rate.\n\nPeak fares only apply Monday to Friday, 06:30 to 09:30 and 16:00 to 19:00. Weekends and bank holidays are off-peak all day. Same trains, less money. Stationly approves.",
                 "explore.fares.dialog.link":             "See TfL fares",
                 "explore.fares.dialog.dismiss":          "Got it",
                 "explore.fares.tflUrl":                  "https://tfl.gov.uk/fares/find-fares/tube-and-rail-fares",
@@ -667,13 +700,9 @@ export class SduiService {
                 // On these dates the Fares card stays Off-Peak all day. The Android
                 // client carries the same list as a baked-in fallback so accuracy
                 // doesn't depend on a fresh config fetch; the remote value wins when
-                // populated. Top up roughly once a year from https://www.gov.uk/bank-holidays
-                "explore.fares.bankHolidays":            [
-                    "2026-01-01","2026-04-03","2026-04-06","2026-05-04","2026-05-25",
-                    "2026-08-31","2026-12-25","2026-12-28",
-                    "2027-01-01","2027-03-26","2027-03-29","2027-05-03","2027-05-31",
-                    "2027-08-30","2027-12-27","2027-12-28",
-                ].join(","),
+                // populated. The list lives in utils/bankHolidays.ts (the National
+                // Rail timetable import reads it too); top it up there once a year.
+                "explore.fares.bankHolidays":            BANK_HOLIDAYS_EW.join(","),
                 // Top bar
                 "topbar.live_label":          "Live Network",
                 // Board card status row — always visible to keep board size
@@ -682,7 +711,7 @@ export class SduiService {
                 // in the board.fallback.* family below and render inside the
                 // dot-matrix rows themselves on home / dream / widget.
                 "board.status_label":         "Status",
-                "board.status_failed_label":  "Status unavailable — pull down to retry",
+                "board.status_failed_label":  "Status unavailable. Pull down to retry",
                 "board.good_service_label":   "Good Service",      // default when no lineStatus has arrived yet
                 // ── Board fallback panel (unified across home / dream / widget) ──
                 // Title + detail surface in the empty-board slot when there's
@@ -715,6 +744,193 @@ export class SduiService {
                 "board.fallback.lateNightEnd":         "04:30",        // late night → early morning cutoff
                 "board.fallback.earlyMorningEnd":      "06:00",        // early morning → "no upcoming" cutoff
 
+                // National Rail's quiet boards (the app's RailQuiet). A rail row is a
+                // clock time, so a board holding only the morning's trains says so
+                // in words; and it says how far ahead it knows the board is complete
+                // (coversUntil, CONTRACT §4). {time} is "04:52", {span} "3h 40m",
+                // {hours} a whole number. Widget lines: at most 30 characters.
+                "board.rail.wait":                     "No trains until {time}",
+                "board.rail.away":                     "{span} away",
+                "board.rail.night":                    "No more trains tonight",
+                "board.rail.none":                     "No trains in the next {hours} hours",
+                "board.rail.none_hour":                "No trains in the next hour",
+                "board.rail.next":                     "The next one will show here",
+                // National Rail switched off (nationalRail.enabled): the board says so
+                // and keeps the station (app RailCopy.empty).
+                "board.rail.paused":                   "Live train times paused",
+                "board.rail.paused_detail":            "Your station is saved",
+                // The train sheet (tap a train on a rail board; app RailBoardCard
+                // TrainDetailSheet and RailCopy). {station}, {route}, {line},
+                // {span} ("3h 40m"), {time} ("18:28"), {minutes}, {platform} and
+                // {count} are filled in by the app.
+                "rail.sheet.from":                     "From {station}",
+                "rail.sheet.via":                      "via {route}",
+                "rail.sheet.line_train":               "{line} train",
+                "rail.sheet.uncertain":                "This estimate may change.",
+                "rail.sheet.platform":                 "Platform",
+                "rail.sheet.tbc":                      "TBC",
+                "rail.sheet.leaves":                   "Leaves",
+                // A delayed train with no new time: its timetabled time, called that.
+                "rail.sheet.timetabled":               "Timetabled",
+                "rail.sheet.coaches":                  "Coaches",
+                "rail.sheet.coach_one_spoken":         "1 coach",
+                "rail.sheet.coaches_spoken":           "{count} coaches",
+                "rail.sheet.leaves_cancelled":         "Cancelled",
+                "rail.sheet.leaves_in":                "in {span}",
+                "rail.sheet.leaves_due":               "Due now",
+                "rail.sheet.calling_at":               "Calling at",
+                "rail.sheet.journey":                  "Journey",
+                "rail.sheet.stops_one":                "1 stop",
+                "rail.sheet.stops":                    "{count} stops",
+                "rail.sheet.loop":                     "Runs in a loop and returns here",
+                "rail.sheet.departs_here":             "Departs here",
+                "rail.sheet.no_longer_stops":          "No longer stops here",
+                "rail.sheet.your_stop":                "Your stop",
+                "rail.sheet.departed":                 "Departed",
+                "rail.sheet.on_the_way":               "{count} stops on the way",
+                "rail.sheet.more_stop_one":            "1 more stop",
+                "rail.sheet.more_stops":               "{count} more stops",
+                "rail.sheet.show_every_stop":          "Show every stop",
+                "rail.sheet.bus":                      "Replacement bus",
+                "rail.sheet.ferry":                    "Ferry",
+                "rail.sheet.platform_line":            "Platform {platform}",
+                "rail.sheet.platform_none":            "Platform not announced yet",
+                "rail.sheet.status.cancelled":         "Cancelled",
+                "rail.sheet.status.on_time":           "On time",
+                // The board's own word, and no time where none is known (UX review, 2026-12-25).
+                "rail.sheet.status.delayed":           "Delayed, no new time yet",
+                "rail.sheet.status.expected":          "Expected {time}",
+                "rail.sheet.status.expected_late":     "Expected {time}, {minutes} min late",
+                "rail.sheet.status.no_report":         "No live report",
+                "rail.sheet.stale":                    "Live times paused. Showing the timetable.",
+                // Picker, rail station step and destination step (app SelectionScreen).
+                "selection.nearby.retry":              "Find stations near me",
+                "selection.rail.dest.none":            "No trains in the next few hours, so nothing to suggest yet. Search for the station you are going to.",
+                "selection.rail.dest.search":          "Search for the station you are going to.",
+                // Android widget settings, "How it moves" (WidgetPagingPicker.kt).
+                // {pages} names the pages ("Thameslink and EMR"), {count} counts
+                // them, {seconds} is the served turn time (board.widget.turnMs).
+                "widget.paging.title":                 "How it moves",
+                "widget.paging.itself":                "By itself",
+                "widget.paging.arrows":                "With arrows",
+                "widget.paging.list":                  "By scrolling",
+                "widget.paging.count":                 "{count} pages",
+                "widget.paging.list.rail":             "Every train in one list, soonest first. Scroll inside the widget for later ones.",
+                "widget.paging.list.tfl":              "Every platform in one list. Scroll inside the widget for the rest.",
+                "widget.paging.companies_hint":        "To see only some operators, choose them under \"Operators\" in this station's settings in the app.",
+                "widget.paging.itself.one":            "There is one page here, so it stays still.",
+                "widget.paging.itself.any":            "One page at a time, {seconds} seconds each. The arrows still work.",
+                "widget.paging.itself.named":          "{pages} take turns, {seconds} seconds each. The arrows still work.",
+                "widget.paging.arrows.one":            "There is one page here, so it has no arrows.",
+                "widget.paging.arrows.any":            "One page at a time. Tap an arrow to change it.",
+                "widget.paging.arrows.named":          "{pages}, one at a time. Tap an arrow to change it.",
+                // National Rail station settings (app StationSettingsScreen, rail
+                // part). {count} a number, {company} a company's name ("the
+                // Elizabeth line"), {min} minutes. The app holds the same words.
+                "rail.settings.dest.title":            "Where you're going",
+                "rail.settings.dest.all":              "All departures",
+                // The "Going to" row's value (2026-12-24): the places alone.
+                "rail.settings.dest.anywhere":         "Anywhere",
+                "rail.settings.dest.ends_at":          "Ends at {places}",
+                // "Where are you going?": the note above the choices at a busy or mixed station.
+                "rail.dest.busy":                      "Busy station: {trains} trains in the next 2 hours. Pick where you're going for a clearer board.",
+                "rail.dest.busy_companies":            "Busy station: {trains} trains in the next 2 hours from {companies} operators. Pick where you're going for a clearer board.",
+                "rail.dest.mixed":                     "Trains from {companies} operators leave here. Pick where you're going for a clearer board.",
+                "rail.dest.no_direct":                 "No direct trains from {from}",
+                "rail.dest.not_seen":                  "No direct train from {from} seen yet",
+                // How often trains go to a destination, under its name: next to
+                // the busiest place trains from here go, never a share of all
+                // trains (the counts are a ranking). Words, not a three-bar mark
+                // that read as phone signal (owner, 2026-12-25).
+                "rail.dest.level.3":                   "Lots of trains",
+                "rail.dest.level.2":                   "Some trains",
+                "rail.dest.level.1":                   "Fewer trains",
+                // The marks beside a station's name, spoken.
+                "rail.station.badge.airport":          "Airport",
+                "rail.station.badge.ferry":            "Ferry port",
+                "rail.dest.top_label":                 "Where trains from here go most",
+                // "Where are you going?" suggestions after the product and design
+                // review (2026-12-25): one list, big stations to change at first,
+                // each row "RDG · 34 mi from PAD · Lots of trains" (a straight line
+                // from the station being set up, never "by rail").
+                "rail.dest.popular_label":             "Popular from here",
+                "rail.dest.more":                      "Show {count} more",
+                "rail.dest.distance_from":             "{distance} from {code}",
+                "rail.dest.distance_spoken":           "{distance} from {station}",
+                "rail.dest.none_yet":                  "No suggestions yet. Search for any station.",
+                "rail.dest.all_sub":                   "Every train, like the station board",
+                // Deleting a station: "the app", since "home screen" is where the
+                // phone keeps its widgets (UX review, 2026-12-25).
+                // Setup's last button when the station already has a board.
+                "selection.cta.save":                  "Save changes",
+                "selection.saving.edit":     "Saving your changes",
+                // What a screen reader says for every search field's clear button.
+                "search.clear":              "Clear search",
+                "settings.delete.row_sub":   "Removes its board. You can add it back any time.",
+                "settings.delete.row_sub_many": "Removes all {count} boards. You can add them back any time.",
+                "settings.delete.body_one":            "Its board is removed from the app. You can add it back any time.",
+                "settings.delete.body_many":           "All {count} boards are removed from the app. You can add them back any time.",
+                "rail.dest.live_label":                "Popular from here right now",
+                "rail.dest.frequent_label":            "Most frequent from here",
+                "rail.settings.dest.subtitle":         "Every train, or only the ones calling where you're going",
+                // The held board over a rail station's settings (StationSettingsScreen
+                // PreviewHeading), and the page's last control, on every station.
+                "rail.settings.preview.label":         "Preview",
+                "rail.settings.preview.expand":        "See the whole board",
+                "settings.done":                       "Done",
+                "settings.saved":                      "Saved",
+                // "pinned" holds Done under every station's settings page, one tap
+                // from anywhere in it; "end" puts it back after Delete.
+                "settings.done.placement":             "pinned",
+                // The page's two groups (2026-12-24 redesign) and their rows.
+                "rail.settings.group.trains":          "Which trains",
+                "rail.settings.group.board":           "The board",
+                "rail.settings.dest.label":            "Going to",
+                "rail.settings.companies.label":       "Operators",
+                "rail.settings.companies.choose":      "Choose",
+                "rail.settings.companies.caption_all": "Every operator that runs here. Choose to keep only the trains you take, like just {company}.",
+                "rail.settings.companies.caption_all_plain": "Every operator that runs here. Choose to keep only the trains you take.",
+                "rail.settings.companies.caption_choose": "Tap the operators you travel with. Until you pick one, every train shows.",
+                "rail.settings.companies.caption_picked": "Only the operators you picked. Tap one to add it or take it off.",
+                "rail.settings.each_way.value":        "Up to {count}",
+                "rail.settings.pages.label":           "Operators shown as",
+                "rail.settings.companies.title":       "Trains to show",
+                "rail.settings.companies.all":         "All trains",
+                "rail.settings.companies.all_sub":     "Every operator that runs here",
+                "rail.settings.companies.none_now":    "No trains on the board right now",
+                "rail.settings.companies.one_now":     "1 train on the board now",
+                "rail.settings.companies.many_now":    "{count} trains on the board now",
+                "rail.settings.companies.pick_example": "Pick the trains you take, like just {company}, and this board shows only those.",
+                "rail.settings.companies.pick":        "Pick the trains you take and this board shows only those.",
+                "rail.settings.companies.picked":      "This board shows only the trains you picked. Pick All trains to see every one again.",
+                "rail.settings.walk.title":            "Time to get here",
+                "rail.settings.walk.title_set":        "{min} min to get here",
+                "rail.settings.walk.off":              "Off",
+                "rail.settings.walk.value":            "{min} minutes",
+                "rail.settings.walk.caption_off":      "Every train shows. Set how long it takes you to get here, and trains you would miss come off the board.",
+                "rail.settings.walk.caption_on":       "Trains leaving in under {min} min come off the board, the widget and the screensaver, so the first one you see is one you can catch.",
+                "rail.settings.lead.title":            "Next train",
+                "rail.settings.lead.large":            "Large",
+                "rail.settings.lead.list":             "In the list",
+                "rail.settings.lead.large_caption":    "The next train leads in bold, with its stops scrolling under it.",
+                "rail.settings.lead.list_caption":     "Every train is one row. The strip at the bottom says where the next one calls.",
+                "rail.settings.each_way.title":        "Up to {count} trains each way",
+                "rail.settings.each_way.label":        "Trains each way",
+                "rail.settings.each_way.caption":      "The next train counts as one. More looks further ahead, fewer keeps the board short.",
+                "rail.settings.pages.title":           "Train operators",
+                "rail.settings.pages.tabs":            "Tabs",
+                "rail.settings.pages.pages":           "Pages",
+                "rail.settings.pages.tabs_caption":    "Tap an operator on the board to see only its trains.",
+                "rail.settings.pages.pages_caption":   "The board turns through each operator every 10 seconds, like a station display.",
+                // The switch that replaced "Tabs | Pages" (2026-12-24).
+                "rail.settings.pages.toggle":          "Show each operator in turn",
+                "rail.settings.pages.caption_on":      "The board turns to each operator every 10 seconds, like a station display.",
+                "rail.settings.pages.caption_off":     "The board stays on All. Tap an operator above it to see just its trains.",
+                // The company plates above a rail board, for VoiceOver and TalkBack.
+                "rail.board.tab.all":                  "All operators",
+                "rail.board.tab.spoken":               "{name}, {count} trains",
+                "rail.board.tab.spoken_one":           "{name}, 1 train",
+
                 // ── Board policy ───────────────────────────────────────────────
                 //
                 // How the countdown behaves, as opposed to what it says. The
@@ -742,6 +958,27 @@ export class SduiService {
                 "board.tick.rowReserve":          "10",      // rows per platform written at ingest, not what is drawn
                 "board.stale.freshMs":            "60000",   // "ago" chronometer: amber → grey
                 "board.stale.staleMs":           "180000",   // "ago" chronometer: grey → red
+                // National Rail on the home-screen widgets: how old their data may be
+                // before a train stops saying "On time" or "Exp 07:58" (app
+                // BoardPolicy.railWidgetStatusMaxAgeMs; 1 to 30 minutes). The iPhone's
+                // widget is updated every 10 to 15 minutes, so the home board's 5
+                // emptied its status column for half of every gap (2026-12-24).
+                // 25 min since 2026-12-26, with the home board's own limit: the Syncer
+                // checks a rail board every 2 to 10 minutes and sends an unchanged one
+                // to phones only every 15 (owner: "trains are not like TfL").
+                "board.rail.widgetStatusMaxAgeMs": "1500000", // 25 min
+                "board.rail.statusMaxAgeMs":       "1500000", // 25 min
+                // When a passed train leaves a rail board: the feed decides for
+                // this long after a sync, then the clock, this long after the
+                // train's time (app BoardPolicy.railFeedTrustMs and
+                // railStaleDepartedGraceMs). Served at the apps' own defaults, so
+                // nothing changes until tuned (StationlyUI PR #126 review).
+                "board.rail.feedTrustMs":          "150000", // 2.5 min
+                "board.rail.staleDepartedGraceMs": "120000", // 2 min
+                // National Rail's own "ago" ladder, for the same reason: TfL's 1 and 3
+                // minutes would show a healthy rail board grey, then red.
+                "board.rail.freshMs":              "900000",  // 15 min: amber → grey
+                "board.rail.staleMs":              "2400000", // 40 min: grey → red (a board with no trains is checked every 30)
                 "board.hero.urgency_min":          "1",      // minutes <= this triggers urgent hero border/pulse
                 "selection.dropdown.cache_ttl_ms": "86400000", // 24h dropdown options cache TTL
                 "station.route_text.max_age_ms":   "1209600000", // 14d route text cache max age before re-resolve
@@ -773,12 +1010,12 @@ export class SduiService {
                 // been released. Staging is not "shipped". Removing them here
                 // and deploying takes them off staging too, which is the point.
                 "limits.boards.max":             "4",
-                "limits.boards.reached.title":   "Station Limit Reached",
-                "limits.boards.reached.message": "You have used your full quota of 4 stations. Please delete an existing station to add a new one.",
+                "limits.boards.reached.title":   "Station limit reached",
+                "limits.boards.reached.message": "You can keep up to 4 stations. Delete one to add another.",
                 "limits.boards.reached.cta":     "Got it",
                 "limits.lines_per_board.max":    "4",
-                "limits.lines.reached.title":    "Line Limit Reached",
-                "limits.lines.reached.message":  "Maximum of 4 lines reached for this station. Untick a line to select another.",
+                "limits.lines.reached.title":    "Line limit reached",
+                "limits.lines.reached.message":  "You can pick up to 4 lines at a station. Untick one to choose another.",
 
                 // ── Explore, board hero, empty state, dream ───────────────────
                 //
@@ -810,7 +1047,58 @@ export class SduiService {
                 "explore.fares.sheet.window.pm": "Evening peak",
                 "explore.fares.sheet.window.weekend": "Weekends",
                 "explore.fares.sheet.window.weekend_value": "Off-peak all day",
+                // National Rail's peak (owner, 2026-12-25: "make it detailed for National
+                // Rail as well"). The card of a home of rail stations only, and a section
+                // of the sheet beside TfL's. No one national rule exists, so it names
+                // London for the evening and says routes differ. See the app's RailFares.kt.
+                "explore.fares.rail.peak.title": "Peak",
+                "explore.fares.rail.offpeak.title": "Off-Peak",
+                "explore.fares.rail.evening.title": "Evening Peak",
+                "explore.fares.rail.evening.subtitle": "Leaving London",
+                "explore.fares.rail.allday.subtitle": "All day today",
+                "explore.fares.rail.sheet.heading": "National Rail",
+                "explore.fares.rail.sheet.title.peak": "Peak on most routes",
+                "explore.fares.rail.sheet.title.evening": "Peak if you're leaving London",
+                "explore.fares.rail.sheet.title.offpeak": "Off-peak on most routes",
+                "explore.fares.rail.sheet.title.allday": "Off-peak all day",
+                "explore.fares.rail.sheet.evening_now": "Leaving London until {t}",
+                "explore.fares.rail.sheet.peak_again": "Peak again {t}",
+                "explore.fares.rail.window.am": "Weekday mornings",
+                "explore.fares.rail.window.am_value": "Peak until {t}",
+                "explore.fares.rail.window.pm": "Leaving London",
+                "explore.fares.rail.window.weekend": "Weekends, bank holidays",
+                "explore.fares.rail.window.scotrail": "ScotRail",
+                "explore.fares.rail.window.scotrail_value": "No peak fares",
+                "explore.fares.rail.sheet.note": "Each route sets its own times, so check your ticket. What counts is when each train you catch leaves.",
+                "explore.fares.rail.link": "Check peak times",
+                "explore.fares.rail.url": "https://www.nationalrail.co.uk/peak/",
+                // National Rail stations, on the same card and sheet
+                // (app RailNetwork.kt). An app too old for them ignores them.
+                "explore.rail.card.at_all": "At all {n} stations",
+                "explore.rail.card.at_both": "At both stations",
+                "explore.rail.card.at_one": "At {station}",
+                "explore.rail.card.at_some": "At {n} of {total} stations",
+                "explore.rail.card.cancelled": "Cancellations",
+                "explore.rail.card.good": "Trains running well",
+                "explore.rail.card.late": "Trains delayed",
+                "explore.rail.card.loading": "Checking trains",
+                "explore.rail.card.loading_sub": "From National Rail",
+                "explore.rail.card.paused": "Train times paused",
+                "explore.rail.card.paused_sub": "Your stations are saved",
+                "explore.rail.sheet.paused": "Live train times are paused for now. Your stations are saved.",
+                "explore.rail.sheet.paused_station": "Live times paused",
+                "explore.rail.sheet.basis": "From the trains on your boards now. Late is 5 minutes or more.",
+                "explore.rail.sheet.cancelled": "{n} cancelled",
+                "explore.rail.sheet.cancelled_of": "{n} of {total} trains cancelled",
+                "explore.rail.sheet.good": "Trains are running well.",
+                "explore.rail.sheet.late": "{n} of {total} trains late",
+                "explore.rail.sheet.link": "See full status on National Rail",
+                "explore.rail.sheet.on_time": "All {total} trains on time or close to it",
+                "explore.rail.sheet.section": "National Rail",
+                "explore.rail.sheet.unknown": "No live trains to go by yet",
+                "explore.rail.statusUrl": "https://www.nationalrail.co.uk/status-and-disruptions/",
                 "explore.status.card.affected": "{n} lines affected",
+                "explore.status.card.affected_tfl": "{n} TfL lines affected",
                 "explore.status.card.loading": "Checking lines",
                 "explore.status.card.loading_sub": "Fetching from TfL",
                 "explore.status.count.blocked": "{n} closed",
@@ -850,7 +1138,7 @@ export class SduiService {
                 ...NotificationPolicyService.homeConfigKeys(),
 
                 // ── Feature flags for this platform: flag.* = "true"/"false" ──
-                ...FeatureFlagService.homeConfigKeys(platform),
+                ...FeatureFlagService.homeConfigKeys(platform, process.env, uid),
 
                 // ── TfL colour palette ────────────────────────────────────────
                 //
@@ -1052,7 +1340,7 @@ export class SduiService {
                 // the client for offline first-launch safety.
                 "home.promo.widget.show":        "true",
                 "home.promo.widget.title":       "Add a home screen widget",
-                "home.promo.widget.subtitle":    "Pin your live board for one-tap glances — no need to open the app",
+                "home.promo.widget.subtitle":    "Pin your live board for one-tap glances, no need to open the app",
                 "home.promo.widget.cta":         "Add",
                 "home.promo.dream.show":         "true",
                 "home.promo.dream.title":        "Set as Screensaver",
@@ -1122,8 +1410,13 @@ export class SduiService {
                 // The store rating ask (`home.promo.review.*`): off switch and
                 // which platforms get it. See ReviewAskService.
                 ...ReviewAskService.homeConfigKeys(platform),
+                // The National Rail banner on home and the mode step (`rail.banner.*`),
+                // on for builds offered the rail tile until April 2027. See RailBannerService.
+                ...RailBannerService.homeConfigKeys(clientHeader, process.env, Date.now(),
+                    h => railModeAllowed(h, flagsFor(uid)), h => bannerFlagOn(h, uid)),
             }
         };
+        return railAwareClient(clientHeader) ? config : { ...config, strings: withoutRailStrings(config.strings) };
     }
 
     /**
@@ -1138,7 +1431,7 @@ export class SduiService {
             version: "unified-2.0",
             title: "Stationly Setup",
             theme: { primaryColor: "#FFB81C", backgroundColor: "#000000" },
-            loadingMessage: "Configuring layout...",
+            loadingMessage: "Setting up your board",
             successMessage: "Your Board is now active!",
             components: [
                 // ── Screen 0 — Mode picker ──
@@ -1192,7 +1485,7 @@ export class SduiService {
                 },
 
                 // ── Save ──
-                { type: "button", id: "save_button", label: "Set Up My Board", action: "SAVE_SELECTION_ACTION", color: "#FFB81C" }
+                { type: "button", id: "save_button", label: "Set up my board", action: "SAVE_SELECTION_ACTION", color: "#FFB81C" }
             ]
         };
     }

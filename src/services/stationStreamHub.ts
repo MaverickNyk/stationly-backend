@@ -1,5 +1,8 @@
 import { WebSocket } from 'ws';
 import { PredictionCache } from './predictionCache';
+import { forStream } from './nationalRail/railStream';
+import { RailBoardService } from './nationalRail/railBoardService';
+import { RailSwitch } from './nationalRail/railSwitch';
 
 /**
  * In-memory fan-out hub for live station departure updates.
@@ -150,10 +153,12 @@ export class StationStreamHub {
      * blank on every app open.
      */
     static snapshotFrame(naptanId: string): string | undefined {
+        const id = this.normalise(naptanId);
+        // Switched off: no rail board, however recently held (RailSwitch).
+        if (RailBoardService.isRailId(id) && !RailSwitch.on()) return undefined;
         const payload = PredictionCache.getLatest(naptanId);
         if (!payload) return undefined;
-        const id = this.normalise(naptanId);
-        return `{"type":"snapshot","station":${JSON.stringify(id)},"payload":${JSON.stringify(payload)}}`;
+        return `{"type":"snapshot","station":${JSON.stringify(id)},"payload":${JSON.stringify(forStream(id, payload))}}`;
     }
 
     // ─── fan-out ─────────────────────────────────────────────────────────
@@ -191,7 +196,7 @@ export class StationStreamHub {
         const room = this.rooms.get(id);
         if (!room || room.size === 0) return 0;
 
-        const body = JSON.stringify(payload);
+        const body = JSON.stringify(forStream(id, payload));
         const frame = `{"type":"update","station":${JSON.stringify(id)},"payload":${body}}`;
         let sent = 0;
         for (const socket of room) {

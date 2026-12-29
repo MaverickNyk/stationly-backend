@@ -1,4 +1,8 @@
 import { db } from '../config/firebase';
+import { RailStationService } from './railStationService';
+import { RAIL_COLLECTION } from '../models/railStation';
+import { railLearningOn } from './nationalRail/railStationOperators';
+import { RailLearningReplica, LEARNING_COLLECTIONS } from './nationalRail/railLearningReplica';
 import { Station, TransportMode } from '../models';
 import { LocalDbService } from './localDbService';
 import { LineStatusStreamHub, LineStatusSource } from './lineStatusStreamHub';
@@ -48,11 +52,56 @@ export class DataCacheService {
                 const reason = !isProductionOrStaging ? "Running in local development mode" : `Cluster instance ${process.env.NODE_APP_INSTANCE}`;
                 console.log(`CACHE: 🛸 ${reason} - Skipping Firestore sync, running in local read-only mode.`);
                 this.isReady = true;
+                if (isProductionOrStaging) this.followLocalRail();
             }
 
         } catch (err) {
             console.error("CACHE: ❌ Initialization failed:", err);
         }
+    }
+
+    /**
+     * National Rail stations on a worker that does not sync (PM2 instance 1..N).
+     *
+     * Such a worker reads SQLite once at boot and never hears Firestore. On a
+     * first deploy that read finds the table empty (the syncing worker is still
+     * filling it), and a seed later on reaches only the syncing worker, so this
+     * one would answer from an empty or old index until a restart (code review,
+     * 2026-12-22). It rereads the table the syncing worker keeps: every 30 s
+     * until two reads in a row find the same number of stations, every 10
+     * minutes after. The syncing worker writes a seed one row at a time, so a
+     * read can land half way through one: such a read never shrinks the index
+     * and never counts as settled, so the next comes 30 s later, not in 10
+     * minutes (code review, 2026-12-22). The swap is one synchronous call, so
+     * no request sees half an index.
+     */
+    private static followLocalRail(): void {
+        let last = 0;
+        let lastCount = -1;
+        let settled = false;
+        const timer = setInterval(async () => {
+            const now = Date.now();
+            if (settled && now - last < 10 * 60_000) return;
+            last = now;
+            try {
+                const rows = await LocalDbService.all<{ raw_data: string }>('SELECT raw_data FROM rail_stations');
+                settled = rows.length > 0 && rows.length === lastCount;
+                lastCount = rows.length;
+                if (rows.length === 0) return;
+                const before = RailStationService.size();
+                // Fewer than held, and not yet the same twice: a table being
+                // rewritten, not stations taken away. Wait for it to settle.
+                if (!settled && rows.length < before) return;
+                RailStationService.replaceAll(rows.map(r => JSON.parse(r.raw_data)));
+                if (before === 0) console.log(`CACHE: 🚆 Rail stations loaded from SQLite: ${RailStationService.size()}`);
+                // And what staging learned, which the syncing worker keeps in SQLite too.
+                if (!railLearningOn()) await RailLearningReplica.loadLocal();
+            } catch (e: any) {
+                settled = false;
+                console.warn(`CACHE: ⚠️ Rail stations reread failed: ${e?.message ?? e}`);
+            }
+        }, 30_000);
+        timer.unref?.();
     }
 
     private static async loadFromLocal() {
@@ -80,11 +129,16 @@ export class DataCacheService {
             this.routes.set(r.id, data);
         });
 
+        // National Rail stations: their own table and index, never `stations`.
+        const localRail = await LocalDbService.all<{ id: string, raw_data: string }>('SELECT id, raw_data FROM rail_stations');
+        RailStationService.replaceAll(localRail.map(r => JSON.parse(r.raw_data)));
+        if (!railLearningOn()) await RailLearningReplica.loadLocal();
+
         // Line statuses are deliberately NOT loaded here: they are memory-only
         // and arrive from the Syncer's push (or the TfL fallback) after boot.
         // Nothing persists them, so there is nothing to read back.
 
-        console.log(`CACHE: 📁 Load from SQLite success. Modes: ${this.modes.size}, Stations: ${this.stations.size}, Lines: ${this.lines.size}, Routes: ${this.routes.size}`);
+        console.log(`CACHE: 📁 Load from SQLite success. Modes: ${this.modes.size}, Stations: ${this.stations.size}, Lines: ${this.lines.size}, Routes: ${this.routes.size}, Rail stations: ${RailStationService.size()}`);
     }
 
     /**
@@ -119,6 +173,20 @@ export class DataCacheService {
                 apply: async (id, data) => { const m = { ...data, id: data.naptanId || id }; this.stations.set(id, m as Station); await LocalDbService.upsertStation(id, m); },
                 remove: async (id) => { this.stations.delete(id); await LocalDbService.run('DELETE FROM stations WHERE id = ?', [id]); },
             },
+            {
+                // National Rail (CONTRACT.md §2). Same machinery, its own
+                // schema, table and index: nothing here touches `stations`.
+                name: RAIL_COLLECTION,
+                apply: async (id, data) => { RailStationService.put({ ...data, id }); await LocalDbService.upsertRailStation(id, { ...data, id }); },
+                remove: async (id) => { RailStationService.remove(id); await LocalDbService.run('DELETE FROM rail_stations WHERE id = ?', [id]); },
+            },
+            // What staging learned, on a server that does not learn (production):
+            // read from Firestore only when changed, never per request.
+            ...(railLearningOn() ? [] : LEARNING_COLLECTIONS.map(name => ({
+                name,
+                apply: (id: string, data: any) => RailLearningReplica.apply(name, id, data),
+                remove: (id: string) => RailLearningReplica.remove(name, id),
+            }))),
             // NOTE: `lineStatuses` is deliberately ABSENT from this list.
             //
             // It used to be replicated like the others, which meant a boot
@@ -275,9 +343,12 @@ export class DataCacheService {
      * picker UI. Stations appear at most once even if matched by multiple
      * sieves; dedup is by id+naptanId composite.
      */
-    static searchStationsByQuery(query: string): Station[] {
+    static searchStationsByQuery(query: string, keep?: (s: Station) => boolean): Station[] {
         const q = query.toLowerCase().trim();
-        if (!q) return [];
+        // Punctuation-blind, so "earls", "st pauls" and "kings cross" find
+        // Earl's Court, St. Paul's and King's Cross (2026-12-25).
+        const nq = this.searchText(query);
+        if (!q || !nq) return [];
         const all = this.getAllStations();
 
         // Track membership by stable id so a station that matches multiple
@@ -288,7 +359,11 @@ export class DataCacheService {
         const fuzzy: Station[]      = [];   // sieve 3
         const idKey = (s: Station) => (s.naptanId || (s as any).id || s.commonName || "").toLowerCase();
 
+        // `keep` (the caller's mode) applies inside the sieves: bus stops that
+        // match "earls" ("Earlsfield") used to fill the substring sieve, stop
+        // the fuzzy one, and then be filtered out by mode, leaving nothing.
         const tryPush = (bucket: Station[], s: Station) => {
+            if (keep && !keep(s)) return;
             const k = idKey(s);
             if (!k || seen.has(k)) return;
             seen.add(k);
@@ -309,9 +384,8 @@ export class DataCacheService {
         // reaching e.g. Southfields Underground Station, hiding it from
         // results for queries like "fie" or "road".
         for (const s of all) {
-            const name = (s.commonName || "").toLowerCase();
             const napt = (s.naptanId || "").toLowerCase();
-            if (name.includes(q) || napt.includes(q)) tryPush(substring, s);
+            if (this.searchName(s).includes(nq) || napt.includes(q)) tryPush(substring, s);
         }
 
         // ── 3. Fuzzy on name tokens — last-resort when nothing else hit ─
@@ -319,10 +393,10 @@ export class DataCacheService {
         // direct matches so fuzzy doesn't pollute the result with
         // tangentially-related stations.
         if (exactKey.length === 0 && substring.length === 0) {
-            const qWords = q.split(/\s+/).filter(w => w.length > 2);
+            const qWords = nq.split(" ").filter(w => w.length > 2);
             if (qWords.length > 0) {
                 for (const s of all) {
-                    const nameWords = (s.commonName || "").toLowerCase().split(/[\s,\-\/]+/);
+                    const nameWords = this.searchName(s).split(" ");
                     const ok = qWords.some(qw =>
                         nameWords.some(nw => {
                             if (nw.includes(qw) || qw.includes(nw)) return true;
@@ -345,6 +419,61 @@ export class DataCacheService {
         fuzzy.sort(rankSort);
 
         return [...exactKey, ...substring, ...fuzzy].slice(0, 50);
+    }
+
+    /**
+     * A name or a query as search compares them: lower case, accents,
+     * apostrophes and full stops dropped, "&" read as "and", anything else
+     * that is not a letter or digit a single space. "St. Paul's" and
+     * "st pauls" both become "st pauls"; "Elephant & Castle" matches
+     * "elephant and castle".
+     */
+    static searchText(text: string): string {
+        return text
+            .normalize("NFD").replace(/[\u0300-\u036f]/g, "")
+            .toLowerCase()
+            .replace(/['\u2018\u2019`\u00b4.]/g, "")
+            .replace(/&/g, " and ")
+            .replace(/[^a-z0-9]+/g, " ")
+            .trim();
+    }
+
+    /** A station's name as [searchText] gives it, worked out once per station object. */
+    private static readonly searchNames = new WeakMap<object, string>();
+    private static searchName(s: Station): string {
+        let n = this.searchNames.get(s as object);
+        if (n === undefined) {
+            n = this.searchText(s.commonName || "");
+            this.searchNames.set(s as object, n);
+        }
+        return n;
+    }
+
+    /**
+     * How well a search result matches, for ordering: 0 when its name starts
+     * with the query ("greenwich dlr station" in Greenwich DLR Station), 1 when
+     * a later word does (it in "Cutty Sark (for Maritime Greenwich) DLR
+     * Station", which ranked first A to Z when both were 0: code review,
+     * 2026-12-26), 2 when the query sits inside a word or the stop code
+     * ("kings" in Barkingside), 3 otherwise (a line's own key, or a typo
+     * match). Results are ordered by this first, then by distance, so the
+     * station named comes before a nearer one that only contains the letters.
+     * A stop whose own key IS the query (bus route "39" in its searchKeys) is 0
+     * too, as the search itself puts exact keys first: it ranked below every
+     * name that merely contained "39" (PR #208 review).
+     */
+    static matchTier(s: Station, query: string): number {
+        const nq = this.searchText(query);
+        if (!nq) return 3;
+        const q0 = query.toLowerCase().trim();
+        const keys = (s as any).searchKeys;
+        if (q0 && Array.isArray(keys) && keys.some((k: string) => typeof k === 'string' && k.toLowerCase() === q0)) return 0;
+        const name = this.searchName(s);
+        if (name.startsWith(nq)) return 0;
+        if (name.includes(" " + nq)) return 1;
+        const q = query.toLowerCase().trim();
+        if (name.includes(nq) || (q && (s.naptanId || "").toLowerCase().includes(q))) return 2;
+        return 3;
     }
 
     /** Haversine distance in metres between two WGS-84 coordinates. */

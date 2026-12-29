@@ -16,7 +16,7 @@ const MODE_LABELS: Record<string, string> = {
     tram: 'London Tram',
 };
 
-const LINE_WEB_SLUGS: Record<string, string> = {
+export const LINE_WEB_SLUGS: Record<string, string> = {
     bakerloo: 'bakerloo-line',
     central: 'central-line',
     circle: 'circle-line',

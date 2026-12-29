@@ -6,6 +6,7 @@ import {
     PredictionSourceTag,
 } from './types';
 import { viaKeyOf } from '../../utils/viaKey';
+import { withHeldTail, HELD_TAIL_MAX_AGE_MS } from '../nationalRail/railStream';
 
 /**
  * THE single in-memory store of current station predictions.
@@ -51,6 +52,9 @@ import { viaKeyOf } from '../../utils/viaKey';
  *    StationStreamHub.assertSingleInstance for the related fan-out caveat,
  *    which is a correctness problem rather than an efficiency one.
  */
+/** A National Rail station id (RailBoardService.isRailId, any case). */
+const RAIL_ID = /^9100[A-Z0-9]+$/i;
+
 export class PredictionCache {
     private static entries = new Map<string, CachedPrediction>();
     private static sweeper: NodeJS.Timeout | null = null;
@@ -63,6 +67,13 @@ export class PredictionCache {
      * legitimately be minutes old and still be correct.
      */
     private static retainForMs = 10 * 60_000;
+    /**
+     * National Rail boards: 40 min. The Syncer checks a quiet station every 10
+     * to 30 minutes and pushes only on a change, so at 10 min a quiet board went
+     * before its next check, taking the stale fallback and the held trains a
+     * trimmed board is joined to with it (PR #208 review).
+     */
+    private static railRetainForMs = 40 * 60_000;
     private static maxEntries = 500;
     private static sweepIntervalMs = 60_000;
 
@@ -124,6 +135,17 @@ export class PredictionCache {
         if (!entry) { this.restMisses++; return undefined; }
         if (Date.now() - entry.storedAt > maxAgeMs) { this.restStaleMisses++; return undefined; }
         this.restHits++;
+        return entry.payload;
+    }
+
+    /**
+     * [getFresh] without counting: for the server's own looks (the learning
+     * round, learned reach and operators), which are not a phone asking and
+     * would skew the hit rate ops tune `freshForMs` by (code review, 2026-12-25).
+     */
+    static peekFresh(naptanId: string, maxAgeMs: number = this.freshForMs): StationPredictionResponse | undefined {
+        const entry = this.entries.get(this.normalise(naptanId));
+        if (!entry || Date.now() - entry.storedAt > maxAgeMs) return undefined;
         return entry.payload;
     }
 
@@ -236,6 +258,16 @@ export class PredictionCache {
         // fetch rather than refreshing it for a no-op.
         if (existing && existing.payload === payload && existing.lut === lut) return true;
 
+        // A rail board that is only its head (its full list could not be
+        // fetched, or an FCM-sized copy) keeps the held trains after it, from
+        // every producer: here, after the order check and before the stamp
+        // (railStream.withHeldTail; PR #208 review, P1). Nothing held, or held
+        // too long: stored as it is, still saying `trimmed`.
+        if ((payload as any).trimmed === true && existing && RAIL_ID.test(id)
+            && Date.now() - existing.storedAt <= HELD_TAIL_MAX_AGE_MS) {
+            withHeldTail(payload, existing.payload);
+        }
+
         // Stamp the branch token here, at THE single write-through, because
         // there are two producers and only one of them is ours. Our own
         // TypeScript sources build departures from TfL arrivals; the Java Syncer
@@ -254,8 +286,25 @@ export class PredictionCache {
         this.writes[source]++;
 
         if (this.entries.size > this.maxEntries) this.evictOldest();
+        for (const listener of this.listeners) {
+            try { listener(id, payload); }
+            catch (e: any) { console.warn(`PREDICTION_CACHE: a stored-payload listener threw: ${e?.message ?? e}`); }
+        }
         return true;
     }
+
+    /**
+     * Told of every payload stored, after it is stored, from both producers
+     * (this is the single write-through). For bookkeeping that must see every
+     * board, such as the train companies seen at a rail station
+     * (RailStationOperators). Must be cheap; a listener that throws is logged
+     * and the write still stands.
+     */
+    static onStored(listener: (id: string, payload: StationPredictionResponse) => void): void {
+        this.listeners.push(listener);
+    }
+
+    private static listeners: Array<(id: string, payload: StationPredictionResponse) => void> = [];
 
     /**
      * Fill in each departure's branch token, in place, where a producer has not.
@@ -296,9 +345,10 @@ export class PredictionCache {
     /** Drop entries past `retainForMs`. Returns how many went. */
     static sweep(): number {
         const cutoff = Date.now() - this.retainForMs;
+        const railCutoff = Date.now() - this.railRetainForMs;
         let dropped = 0;
         for (const [id, entry] of this.entries) {
-            if (entry.storedAt < cutoff) { this.entries.delete(id); dropped++; }
+            if (entry.storedAt < (RAIL_ID.test(id) ? railCutoff : cutoff)) { this.entries.delete(id); dropped++; }
         }
         this.evicted += dropped;
 
