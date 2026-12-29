@@ -5,6 +5,7 @@ import { SduiService } from '../services/sduiService';
 import { UserFcmTokenService } from '../services/userFcmTokenService';
 import { UserActivityService } from '../services/userActivityService';
 import { UserRevLedger } from '../services/userRevLedger';
+import { profileForClient, railAwareClient } from '../services/nationalRailGate';
 
 /**
  * A `deviceId` from a request body, or undefined when absent or unusable.
@@ -21,6 +22,9 @@ import { UserRevLedger } from '../services/userRevLedger';
 function asDeviceId(value: unknown): string | undefined {
     return typeof value === 'string' && value.length > 0 ? value : undefined;
 }
+
+/** Which build is asking (`X-Stationly-Client`): what it may be shown of an account's National Rail stations. */
+const clientOf = (req: Request): string | undefined => req.headers['x-stationly-client'] as string | undefined;
 
 export class UserController {
 
@@ -99,7 +103,7 @@ export class UserController {
                 typeof deviceId === 'string' && deviceId ? deviceId : undefined,
                 deviceInfo && typeof deviceInfo === 'object' ? deviceInfo : undefined
             );
-            res.json(profile);
+            res.json(profileForClient(profile, clientOf(req)));
         } catch (error: any) {
             res.status(500).json({ error: error.message });
         }
@@ -185,6 +189,7 @@ export class UserController {
                 uid,
                 stations as SubscribedStation[],
                 asDeviceId(deviceId),
+                !railAwareClient(clientOf(req)),
             );
             res.json(result);
         } catch (error: any) {
@@ -267,6 +272,7 @@ export class UserController {
                 // default has to be the non-destructive one — see the service.
                 allowEmpty === true,
                 asDeviceId(deviceId),
+                !railAwareClient(clientOf(req)),
             );
             res.json(result);
         } catch (error: any) {
@@ -406,7 +412,7 @@ export class UserController {
         if (!uid) return res.status(400).json({ error: "UID required" });
         try {
             const user = await UserService.getUserProfile(uid);
-            res.json(user);
+            res.json(profileForClient(user, clientOf(req)));
         } catch (error: any) {
             res.status(404).json({ error: "User not found" });
         }
@@ -440,7 +446,7 @@ export class UserController {
         const { uid, station } = req.body;
         try {
             const profile = await UserService.addStation(uid, station as SubscribedStation);
-            res.json(profile);
+            res.json(profileForClient(profile, clientOf(req)));
         } catch (error: any) {
             res.status(500).json({ error: error.message });
         }
@@ -478,7 +484,7 @@ export class UserController {
         const { uid, stationId, lineId } = req.body;
         try {
             const profile = await UserService.removeStation(uid, stationId, lineId);
-            res.json(profile);
+            res.json(profileForClient(profile, clientOf(req)));
         } catch (error: any) {
             res.status(500).json({ error: error.message });
         }

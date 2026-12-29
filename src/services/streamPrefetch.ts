@@ -2,6 +2,10 @@ import { WebSocket } from 'ws';
 import { DataCacheService } from './dataCacheService';
 import { UnknownStationError } from '../client/TflApiClient';
 import { StationController } from '../controllers/stationController';
+import { RailBoardService } from './nationalRail/railBoardService';
+import { RailSwitch } from './nationalRail/railSwitch';
+import { RailStationService } from './railStationService';
+import { StationStreamHub } from './stationStreamHub';
 
 /**
  * Guarded TfL prefetch for stations a subscribing client wants but the cache
@@ -116,7 +120,24 @@ export class StreamPrefetch {
         const throttled: string[] = [];
 
         for (const naptanId of naptanIds) {
-            if (!DataCacheService.getStationById(naptanId)) {
+            // National Rail stations are in the rail index, not TfL's table: a
+            // cold one was reported unknown, which a client takes as permanent.
+            // Switched off (RailSwitch), one is kept and nothing is fetched:
+            // its boards come back with the switch.
+            const rail = RailBoardService.isRailId(naptanId);
+            if (rail && !RailSwitch.on()) continue;
+            // Stations not loaded yet on this worker: try again, not "unknown",
+            // which the client takes as final (RailBoardService.board).
+            if (rail && RailStationService.size() === 0) {
+                throttled.push(naptanId);
+                continue;
+            }
+            // A rail board streams under its canonical id only: the Syncer pushes,
+            // and the cache holds, that one. Subscribed by another of the
+            // station's ids (Clapham Junction has five), a socket got one board
+            // and then nothing (code review, 2026-12-22). Unknown sends the
+            // client to REST, which answers any of them with the station's board.
+            if (rail ? RailStationService.get(naptanId)?.id !== naptanId : !DataCacheService.getStationById(naptanId)) {
                 this.droppedUnknown++;
                 unknown.push(naptanId);
                 continue;
@@ -170,7 +191,13 @@ export class StreamPrefetch {
             this.active++;
 
             StationController.fetchPredictions(naptanId)
-                .then(() => { this.completed++; })
+                .then((payload) => {
+                    this.completed++;
+                    // A TfL board is broadcast inside fetchPredictionsFromTfl; a
+                    // rail board is only cached (RailBoardService), so it is
+                    // delivered here. A newer one already held wins (-1, unsent).
+                    if (payload && RailBoardService.isRailId(naptanId)) StationStreamHub.broadcast(naptanId, payload, 'rest');
+                })
                 .catch((err) => {
                     // TfL being down is not a client error and must not kill the
                     // socket. Logged per station, which the concurrency cap keeps

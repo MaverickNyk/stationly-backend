@@ -20,6 +20,7 @@ gate, like the waitlist POST and `/support-money/web`.
 | `GET /api/v1/web/lines/status[?mode=tube]` | Line status cache (60s TfL TTL) | 30s | `RateLimitMiddleware.web` |
 | `GET /api/v1/web/bus/status[?route=214][&summary=1]` | Bus status cache, memoised 15s | 30s | `web` |
 | `GET /api/v1/web/strikes` | tfl.gov.uk/status-updates/strikes, scraped, cached 1h | 5 min | `web` |
+| `GET /api/v1/web/rail/:crs` | `PredictionCache` (the apps' rail board), see below | 30s (15s when paused) | `web` |
 
 `RateLimitMiddleware.web` allows 1500 requests per 15 minutes per visitor, in its
 own bucket. The routes first shared the app's `lines` and `sdui` limiters (300).
@@ -89,6 +90,55 @@ Caching and failure handling:
   not asked again for 5 minutes (`FAILURE_BACKOFF_MS`). Before this backoff, every
   request after the TTL retried TfL one after another, each waiting up to 10 seconds.
 - With no copy at all it returns `available: false`, and the site keeps its static text.
+
+### rail/:crs
+
+Live departures for the website's station pages (stationly.co.uk/trains/<slug>/,
+StationlyUI `docs/WEB_RAIL_STATIONS.md`). Behind the server flag
+`nationalRail.web` (default off: 404). Added 2026-12-19, Phase 6 of
+`docs/national-rail/PROJECT_PLAN.md`.
+
+- `:crs` is the three-letter station code (`WAT`); 400 for anything else, 404
+  for a code we do not have.
+- 200 `{ station, asOf, ageSeconds, stale, coversUntil, messages, companies,
+  departures }`. Each departure: `time` and `expected` as London clocks,
+  `status` (ON_TIME, EXPECTED, DELAYED, CANCELLED, NO_REPORT), `destination`
+  and `via` split from Darwin's name, `platform` (null until announced),
+  `operator` (the served company name, as the apps show it), `coaches`,
+  `type` (train, bus, ferry), `reason`, `stops`.
+- `companies` are ordered as the apps order them (quarters of the board, then
+  name), so tabs do not swap when one train leaves.
+- Past 5 minutes old (`board.rail.statusMaxAgeMs` in the apps), `stale` is true,
+  every live word but "Cancelled" is dropped, and trains whose time has passed
+  leave (cancellations stay). Same rules as core `RailBoard.rows`.
+- 503 with `no-store` when there is nothing to show. Never an empty board,
+  which would claim there are no trains.
+
+**What a page view can cost** (`WebRailService`):
+1. A board younger than 150 s (`RailBoardService.MAX_AGE_MS`) is served from
+   memory. Stations someone follows in the app are kept that fresh by the
+   Syncer, so they cost nothing extra.
+2. Older or missing: one LDBWS board fetch per station at a time (shared by
+   everyone asking), and only while the worker's hourly budget lasts:
+   `WEB_RAIL_FETCHES_PER_HOUR`, default 600, burst 30; `0` means cache only.
+   A fetch is one to five LDBWS calls (`RailBoardService.fetchWith`).
+3. Over budget, or the fetch failed: the last board held, with `stale: true`,
+   while the cache keeps it (10 min). Otherwise 503.
+
+The per-visitor limit keys on `CF-Connecting-IP`, which a client reaching the
+origin directly can forge, so the hourly budget is what really caps the cost.
+600 an hour is well under the 5,000 requests an hour NRE's Developer
+Guidelines allow for light automated use.
+
+**Licence** (NRE Developer Guidelines v06.01): times are passed on as Darwin
+gives them, and the page shows "Powered by National Rail Enquiries" with a link
+under the board. See StationlyUI `docs/WEB_RAIL_STATIONS.md`.
+
+Code: `src/controllers/webRailController.ts`,
+`src/services/nationalRail/webRailService.ts`. Tests:
+`src/tests/webRail.test.ts` (in `npm test`). The station facts the pages are
+built from come from `src/scripts/exportWebRailStations.ts`
+(`webRailStations.ts`).
 
 ## Load: what protects the server
 

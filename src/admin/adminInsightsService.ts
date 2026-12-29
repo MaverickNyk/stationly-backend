@@ -1,4 +1,6 @@
 import { db } from '../config/firebase';
+import { railMinVersion } from '../services/nationalRailGate';
+import { compareVersions } from '../services/appReleaseService';
 import { AdminMirror } from './adminMirror';
 import { londonMonth, txnSource, SupportMoneyStatsService } from '../services/supportMoneyStatsService';
 import { toEpochMs } from '../utils/timestamps';
@@ -54,6 +56,13 @@ export interface PlatformOverview {
     active: Record<'d1' | 'd7' | 'd30', { any: number; android: number; ios: number; web: number; both: number }>;
     /** App version per platform: devices seen in the last 30 days, and all devices. */
     versions: Record<Platform, Array<{ version: string; active30: number; all: number }>>;
+    /**
+     * Devices seen in the last 30 days that can show National Rail (at least
+     * the version floor, NATIONALRAIL_MIN_VERSION_*), per app: the share to
+     * watch before turning it on for everyone (owner, 2026-12-25: "once a good
+     * 70% is updated we start rolling out National Rail to everyone").
+     */
+    railReady: Record<'android' | 'ios', { minVersion: string; active30: number; ready: number }>;
     /** New accounts per ISO week (Monday), by the platform of their first device. */
     signupsByWeek: Array<{ week: string; android: number; ios: number; web: number; unknown: number }>;
     supporters: { ever: number; active: number };
@@ -67,7 +76,12 @@ function mondayKey(ms: number): string {
 }
 
 /** Pure, so it is tested without Firestore. */
-export function buildPlatformOverview(users: AdminUser[], now: number, usersRefreshedAt = 0, supportWindowMs = 31 * DAY): PlatformOverview {
+export function buildPlatformOverview(users: AdminUser[], now: number, usersRefreshedAt = 0, supportWindowMs = 31 * DAY,
+    railFloor: Record<'android' | 'ios', string> = railMinVersion()): PlatformOverview {
+    const railReady = {
+        android: { minVersion: railFloor.android, active30: 0, ready: 0 },
+        ios: { minVersion: railFloor.ios, active30: 0, ready: 0 },
+    };
     const segments = { androidOnly: 0, iosOnly: 0, both: 0, webOnly: 0, noDevice: 0 };
     const windows = { d1: DAY, d7: 7 * DAY, d30: 30 * DAY } as const;
     const active = {
@@ -99,7 +113,14 @@ export function buildPlatformOverview(users: AdminUser[], now: number, usersRefr
             const v = (s.appVersion || 'unknown').trim() || 'unknown';
             const row = ver[p].get(v) ?? { active30: 0, all: 0 };
             row.all++;
-            if (last && now - last < 30 * DAY) row.active30++;
+            if (last && now - last < 30 * DAY) {
+                row.active30++;
+                if (p === 'android' || p === 'ios') {
+                    railReady[p].active30++;
+                    // "unknown" is no version at all: never counted as ready.
+                    if (v !== 'unknown' && compareVersions(v, railFloor[p]) >= 0) railReady[p].ready++;
+                }
+            }
             ver[p].set(v, row);
         }
         const a = has.has('android'), i = has.has('ios');
@@ -140,6 +161,7 @@ export function buildPlatformOverview(users: AdminUser[], now: number, usersRefr
         segments,
         active,
         versions: { android: sortVersions(ver.android), ios: sortVersions(ver.ios), web: sortVersions(ver.web) },
+        railReady,
         signupsByWeek: [...weeks.entries()].sort(([x], [y]) => x.localeCompare(y)).slice(-26)
             .map(([week, r]) => ({ week, ...r })),
         supporters: { ever: supportersEver, active: supportersActive },
