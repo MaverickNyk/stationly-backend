@@ -242,6 +242,31 @@ export function parseTflCmsBlock(html: string): StrikeSection[] {
 }
 
 /**
+ * Text rows of a Next.js RSC stream, by id: `21:T1a4,<text>`. The hex number is the
+ * text's length in UTF-8 bytes, and nothing separates it from the next row, so the
+ * length is the only safe way to find where it ends.
+ */
+function readTextChunks(stream: string): Map<string, string> {
+    const chunks = new Map<string, string>();
+    const rowStart = /(?:^|\n)([0-9a-f]+):T([0-9a-f]+),/gi;
+    const nextRow = /([0-9a-f]+):T([0-9a-f]+),/iy;
+    let m = rowStart.exec(stream);
+    while (m) {
+        const from = m.index + m[0].length;
+        const bytes = parseInt(m[2], 16);
+        // No character is shorter than one byte, so this slice always holds the text.
+        const text = Buffer.from(stream.slice(from, from + bytes), 'utf8').subarray(0, bytes).toString('utf8');
+        chunks.set(m[1].toLowerCase(), text);
+
+        const end = from + text.length;
+        nextRow.lastIndex = end;
+        rowStart.lastIndex = end;
+        m = nextRow.exec(stream) || rowStart.exec(stream);
+    }
+    return chunks;
+}
+
+/**
  * Unescape the Next.js App Router RSC payload (`self.__next_f.push([1,"..."])`)
  * and pull out TfL's CMS blocks (`st_content`) + intro/title/changeInfo date.
  */
@@ -271,13 +296,35 @@ export function parseTflStrikesDocument(
     const changeDateMatch = rscStream.match(/"changeInfo":\{"date":"([^"]+)"/);
     const lastEditedAt = editedMatches[0] || changeDateMatch?.[1] || null;
 
+    // Long text is sent as its own chunk ("21:T1a4,<html>"); the block then holds
+    // only a reference to it ("$21"). Short text sits inline in the block itself.
+    const textChunks = readTextChunks(rscStream);
+
+    // Read every CMS block in page order, inline or referenced. Reading only the
+    // chunks lost the whole page once TfL's strike notices got short (Dec 2026).
     const blocks: string[] = [];
-    const rscTextRe = /(?:^|\n)[0-9a-f]+:T([0-9a-f]+),([\s\S]*?)(?=(?:\n?[0-9a-f]+:(?:T[0-9a-f]+,|I\[|\[|\{|$)))/gi;
-    let bm: RegExpExecArray | null;
-    while ((bm = rscTextRe.exec(rscStream)) !== null) {
-        const body = bm[2];
-        if (body.includes('data-fs-style="format.h2"') || body.includes('<p>')) {
-            blocks.push(body);
+    const contentRe = /"name":"st_content","value":("(?:\\.|[^"\\])*")/g;
+    let cm: RegExpExecArray | null;
+    while ((cm = contentRe.exec(rscStream)) !== null) {
+        try {
+            const value: string = JSON.parse(cm[1]);
+            const ref = /^\$([0-9a-f]+)$/i.exec(value);
+            const body = ref ? textChunks.get(ref[1].toLowerCase()) : value;
+            if (body === undefined) {
+                // A missing block could be the strike dates. Fail the parse, so the
+                // last good copy stays up, rather than publish a page without them.
+                console.warn(`STRIKES: ⚠️ TfL block ${value} has no text chunk; not using this copy.`);
+                return null;
+            }
+            if (body) blocks.push(body);
+        } catch {
+            // Skip malformed block
+        }
+    }
+
+    if (blocks.length === 0) {
+        for (const body of textChunks.values()) {
+            if (body.includes('data-fs-style="format.h2"') || body.includes('<p>')) blocks.push(body);
         }
     }
 

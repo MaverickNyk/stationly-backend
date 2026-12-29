@@ -5,7 +5,7 @@
  *     npx ts-node src/tests/webStatus.test.ts
  */
 import assert from 'assert';
-import { parseStrikeWindow, extractStrikeWindows, parseTflCmsBlock } from '../services/tflStrikesService';
+import { parseStrikeWindow, extractStrikeWindows, parseTflCmsBlock, parseTflStrikesDocument } from '../services/tflStrikesService';
 import { LineSeverityService } from '../services/lineSeverityService';
 import { stripLinePrefix } from '../controllers/webStatusController';
 
@@ -55,6 +55,51 @@ test('extractStrikeWindows reads only the strike dates section, sorted', () => {
     const ws = extractStrikeWindows(sections);
     assert.strictEqual(ws.length, 2);
     assert.ok(ws[0].startsAt < ws[1].startsAt);
+});
+
+/** A TfL strikes page as Next.js sends it: CMS blocks inline, or "$21" pointing at a text chunk. */
+function tflPage(blocks: string[], chunks: Record<string, string> = {}): string {
+    const push = (text: string) => `<script>self.__next_f.push([1,${JSON.stringify(text)}])</script>`;
+    const texts = Object.entries(chunks).map(([id, html]) => push(`${id}:T${Buffer.byteLength(html).toString(16)},${html}`));
+    const body = blocks.map((value) => ({ st_content: { fsType: 'CMS_INPUT_DOM', name: 'st_content', value } }));
+    return `<title>Strikes</title>${texts.join('')}${push(`\n5:${JSON.stringify(['$', 'div', null, { body }])}\n`)}`;
+}
+
+test('strikes page: short inline blocks are read, so a suspension replaces the old notice', () => {
+    const doc = parseTflStrikesDocument(tflPage(
+        [
+            '<div data-fs-style="format.h2">Piccadilly line strike suspended</div><p>Services will now run as planned.</p>',
+            '<div data-fs-style="format.h2">Strike dates</div><p><ul><li>12:00 Wednesday 17 to 11:59 Thursday 18 February 2027</li></ul></p>',
+            '$21',
+        ],
+        { 21: '<div data-fs-style="format.h2">Travel tools</div><p>Plan a journey</p>' },
+    ));
+    assert.deepStrictEqual(doc?.sections.map((s) => s.heading), ['Piccadilly line strike suspended', 'Strike dates']);
+    assert.strictEqual(extractStrikeWindows(doc!.sections).length, 1);
+});
+
+test('strikes page: a long block sent as a separate chunk is read, in page order', () => {
+    const doc = parseTflStrikesDocument(tflPage(
+        ['$1f', '<div data-fs-style="format.h2">Second</div><p>b</p>'],
+        { '1f': '<div data-fs-style="format.h2">First</div><p>a</p>' },
+    ));
+    assert.deepStrictEqual(doc?.sections.map((s) => s.heading), ['First', 'Second']);
+});
+
+test('strikes page: two long blocks back to back are both read, with non-ASCII text', () => {
+    const doc = parseTflStrikesDocument(tflPage(
+        ['$21', '$22'],
+        {
+            21: '<div data-fs-style="format.h2">New Year’s Eve – suspended</div><p>It’s off</p>',
+            22: '<div data-fs-style="format.h2">Strike dates</div><p><ul><li>12:00 Wednesday 17 to 11:59 Thursday 18 February 2027</li></ul></p>',
+        },
+    ));
+    assert.deepStrictEqual(doc?.sections.map((s) => s.heading), ['New Year’s Eve – suspended', 'Strike dates']);
+    assert.strictEqual(extractStrikeWindows(doc!.sections).length, 1);
+});
+
+test('strikes page: a block whose text is missing fails the parse, so the last good copy stays', () => {
+    assert.strictEqual(parseTflStrikesDocument(tflPage(['<div data-fs-style="format.h2">First</div><p>a</p>', '$22'])), null);
 });
 
 test('classify: good service is green and sorts last, unknown is amber', () => {
