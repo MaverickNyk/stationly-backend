@@ -6,6 +6,7 @@ import { db, auth } from '../config/firebase';
 import { SubscriptionService } from './subscriptionService';
 import { EmailService } from './emailService';
 import { UserSyncNotifier, UserSyncReason } from './userSyncNotifier';
+import { isRailBoardEntry, isRailStationEntry, keepingRail } from './nationalRailGate';
 import { DeviceLifecycleService } from './deviceLifecycleService';
 import { UserRevLedger } from './userRevLedger';
 import { UserDeviceService } from './userDeviceService';
@@ -1536,11 +1537,15 @@ export class UserService {
      * longer take iOS's boards with it, because those are not in this array;
      * that is the whole reason [SavedBoard] is a separate list.
      */
-    static async syncStations(uid: string, stations: SubscribedStation[], deviceId?: string) {
+    static async syncStations(uid: string, stations: SubscribedStation[], deviceId?: string, keepRail = false) {
         const userRef = this.collection.doc(uid);
         const snapshot = await userRef.get();
         const data = snapshot.exists ? (snapshot.data() ?? {}) : {};
         const before = this.effectiveStationIds(data);
+        // A build that cannot show National Rail stations was never sent them,
+        // so its full list leaves them out without meaning to delete them
+        // (nationalRailGate.keepingRail).
+        if (keepRail) stations = keepingRail(stations, data.stations as SubscribedStation[] | undefined, isRailStationEntry);
 
         await userRef.update({
             stations,
@@ -1612,6 +1617,8 @@ export class UserService {
         clientUpdatedAt?: number,
         allowEmpty = false,
         deviceId?: string,
+        /** The caller cannot show National Rail stations: keep the stored ones (nationalRailGate.keepingRail). */
+        keepRail = false,
     ) {
         const userRef = this.collection.doc(uid);
         const snapshot = await userRef.get();
@@ -1624,7 +1631,10 @@ export class UserService {
         }
 
         const before = this.effectiveStationIds(data);
-        const clean = this.sanitiseBoards(boards);
+        const sanitised = this.sanitiseBoards(boards);
+        const clean = keepRail
+            ? keepingRail(sanitised, Array.isArray(data.boards) ? (data.boards as SavedBoard[]) : undefined, isRailBoardEntry)
+            : sanitised;
 
         // Refuse to clear a list that has something in it, unless asked. Logged
         // loudly rather than silently: reaching here means a client sent an empty

@@ -71,6 +71,22 @@ export class LocalDbService {
                 id TEXT PRIMARY KEY,
                 raw_data TEXT
             )`,
+            // National Rail stations: replicated from `railStations`, one row
+            // per CRS, the whole doc as JSON. Kept apart from `stations` on
+            // purpose (docs/national-rail/CONTRACT.md §2).
+            `CREATE TABLE IF NOT EXISTS rail_stations (
+                id TEXT PRIMARY KEY,
+                crs TEXT,
+                raw_data TEXT
+            )`,
+            // What staging learned about National Rail (companies, destinations),
+            // copied to a server that does not learn: railLearningReplica.ts.
+            `CREATE TABLE IF NOT EXISTS rail_learning (
+                collection TEXT NOT NULL,
+                id TEXT NOT NULL,
+                raw_data TEXT,
+                PRIMARY KEY (collection, id)
+            )`,
             // `line_statuses` removed: statuses are memory-only now, fed by the
             // Syncer's push. Any table left on an existing box is simply never
             // read or written again — same treatment as the old `station_preds`.
@@ -284,6 +300,12 @@ export class LocalDbService {
             data.lon || 0,
             data.lastUpdatedTime || '',
             JSON.stringify(data)
+        ]);
+    }
+
+    static async upsertRailStation(id: string, data: any): Promise<void> {
+        await this.run('INSERT OR REPLACE INTO rail_stations (id, crs, raw_data) VALUES (?, ?, ?)', [
+            id, data.crs || '', JSON.stringify(data),
         ]);
     }
 

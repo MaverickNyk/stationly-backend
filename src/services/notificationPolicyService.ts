@@ -25,7 +25,7 @@ import { db, messaging } from '../config/firebase';
  * app noisier than intended, and deploying this changes nothing by itself.
  */
 
-type Spec =
+export type Spec =
     | { kind: 'bool' }
     | { kind: 'int'; min: number; max: number }
     | { kind: 'enum'; values: string[] }
@@ -114,7 +114,7 @@ export const NOTIFICATION_POLICY_KEYS: PolicyKey[] = [
     k('notify.copy.recoveredBody', 'Easing off. Earlier: {previous}.', { kind: 'text' }, 'Recovery body, still some disruption'),
     k('notify.copy.recoveredBodyGood', 'Back to normal. Earlier: {previous}.', { kind: 'text' }, 'Recovery body, Good Service'),
     k('notify.copy.muteAction', 'Mute for 12 hours', { kind: 'text' }, 'Mute button; keep in step with notify.line.muteMs'),
-    k('notify.copy.levelSevere', 'Only severe delays and suspensions on your lines. Quiet overnight.', { kind: 'text' }, 'Caption under Severe'),
+    k('notify.copy.levelSevere', 'Only severe delays and suspensions on your TfL lines. Quiet overnight.', { kind: 'text' }, 'Caption under Severe'),
     k('notify.copy.levelAll', 'Minor delays and part closures too. Quiet overnight.', { kind: 'text' }, 'Caption under All'),
     k('notify.copy.levelOff', 'No line alerts. Your boards still show every change.', { kind: 'text' }, 'Caption under Off'),
 ];
@@ -130,6 +130,15 @@ export function policyValueError(key: string, value: unknown): string | null {
     const spec: Spec | undefined = NOTIFICATION_POLICY_KEYS.find(x => x.key === key)?.spec
         ?? (MODE_KEY.test(key) ? { kind: 'csv' } : undefined);
     if (!spec) return 'unknown key';
+    return specValueError(spec, v);
+}
+
+/**
+ * Why trimmed, non-blank [v] does not meet [spec], or null when it does. Shared
+ * with the other served policies (the National Rail banner's), so one value
+ * means the same thing on every admin page.
+ */
+export function specValueError(spec: Spec, v: string): string | null {
     switch (spec.kind) {
         case 'bool': return v === 'true' || v === 'false' ? null : 'must be true or false';
         case 'int': {

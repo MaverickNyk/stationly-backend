@@ -1,3 +1,5 @@
+import { RailBoardService } from '../services/nationalRail/railBoardService';
+import { RailSwitch, NATIONAL_RAIL_ENABLED_FLAG } from '../services/nationalRail/railSwitch';
 import { Router, Request, Response, NextFunction } from 'express';
 import crypto from 'crypto';
 import { StationStreamHub } from '../services/stationStreamHub';
@@ -6,6 +8,8 @@ import { LineStatusStreamHub } from '../services/lineStatusStreamHub';
 import { DataCacheService } from '../services/dataCacheService';
 import { StationStatusService } from '../services/stationStatusService';
 import { SessionMaintenanceService } from '../services/sessionMaintenanceService';
+import { WidgetNudgeService } from '../services/widgetNudgeService';
+import { FeatureFlagService, flagEnv } from '../services/featureFlagService';
 
 /**
  * Machine-to-machine ingest from the StationlySyncer (same host).
@@ -67,6 +71,19 @@ function guard(req: Request, res: Response, next: NextFunction) {
 }
 
 /**
+ * The rail part of a reply to a batch of boards: `rail` once the live flags
+ * have been read or the flag is pinned in env (FLAG_NATIONAL_RAIL_ENABLED, an
+ * answer from the first moment), else `railPending: true`, and the Syncer
+ * keeps what it had.
+ */
+export function railAnswer(
+    railOn: boolean,
+    heard: boolean = FeatureFlagService.liveHeard() || (process.env[flagEnv(NATIONAL_RAIL_ENABLED_FLAG)] ?? '').trim() !== '',
+): { rail: boolean } | { railPending: true } {
+    return heard ? { rail: railOn } : { railPending: true };
+}
+
+/**
  * POST /internal/station-updates
  *
  * Body is the Syncer's own changed-stations map, unchanged:
@@ -84,9 +101,13 @@ router.post('/station-updates', guard, (req: Request, res: Response) => {
     let stations = 0;
     let delivered = 0;
     let skipped = 0;
+    const railOn = RailSwitch.on();
 
     for (const [key, payload] of Object.entries(body)) {
         if (!payload || typeof payload !== 'object') continue;
+        // Switched off: rail boards from a Syncer that has not heard yet are
+        // dropped here, so nothing reaches the cache or a socket (RailSwitch).
+        if (!railOn && RailBoardService.isRailId(key.replace(/^Station_/, ''))) { skipped++; continue; }
 
         // broadcast() writes through PredictionCache, which owns ordering and
         // returns -1 when a NEWER payload is already held (a retried or delayed
@@ -94,12 +115,22 @@ router.post('/station-updates', guard, (req: Request, res: Response) => {
         // caller a TfL fetch — the whole point of the shared cache.
         const sent = StationStreamHub.broadcast(key, payload, 'syncer');
         if (sent < 0) { skipped++; continue; }
+        // The iPhone widgets watching this station (behind `widget.nudge`).
+        WidgetNudgeService.note(key);
 
         stations++;
         delivered += sent;
     }
 
-    return res.json({ stations, delivered, skipped });
+    // `rail`: whether this backend takes National Rail boards now (RailSwitch,
+    // its env pin included). The Syncer pauses its rail polling while it says
+    // false, which the flag document alone cannot tell it (code review,
+    // 2026-12-22: a stored value missing read as ON there, OFF here).
+    // Not known yet on a worker that has not read the live flags since it
+    // started: `railPending` instead, and the Syncer keeps its last answer.
+    // Saying false there paused rail and reset the Syncer's schedules on every
+    // restart (PR #208 review).
+    return res.json({ stations, delivered, skipped, ...railAnswer(railOn) });
 });
 
 /**
@@ -172,6 +203,7 @@ router.get('/stream-stats', guard, (_req: Request, res: Response) => {
         ...StationStreamHub.stats(),
         prefetch: StreamPrefetch.stats(),
         lines: LineStatusStreamHub.stats(),
+        widgetNudge: WidgetNudgeService.stats(),
     });
 });
 

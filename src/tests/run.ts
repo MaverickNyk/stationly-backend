@@ -152,9 +152,9 @@ function fakeSocket(): WebSocket & { sent: string[]; closed: boolean } {
 
 // ─── PredictionCache ─────────────────────────────────────────────────────────
 
-test('a mode label: DLR is initials, the rest are words', () => {
-    assert.deepStrictEqual(['dlr', 'tube', 'overground', 'elizabeth-line', 'bus', ''].map(formatModeLabel),
-        ['DLR', 'Tube', 'Overground', 'Elizabeth Line', 'Bus', '']);
+test('a mode label: DLR is initials, the Elizabeth line as TfL writes it, the rest are words', () => {
+    assert.deepStrictEqual(['dlr', 'tube', 'overground', 'elizabeth-line', 'bus', 'river-bus', ''].map(formatModeLabel),
+        ['DLR', 'Tube', 'Overground', 'Elizabeth line', 'Bus', 'River Bus', '']);
 });
 
 test('getFresh misses on an empty cache and counts a restMiss', () => {
@@ -4789,12 +4789,12 @@ test('widget.state: Android gets short taps, iOS keeps its gesture copy, same ke
 test('LIMITS CONFIG: all limits.* keys are served in getHomeConfig() with valid values', () => {
     const strings = (SduiService.getHomeConfig() as any).strings;
     assert.strictEqual(strings['limits.boards.max'], '4');
-    assert.strictEqual(strings['limits.boards.reached.title'], 'Station Limit Reached');
-    assert.strictEqual(strings['limits.boards.reached.message'], 'You have used your full quota of 4 stations. Please delete an existing station to add a new one.');
+    assert.strictEqual(strings['limits.boards.reached.title'], 'Station limit reached');
+    assert.strictEqual(strings['limits.boards.reached.message'], 'You can keep up to 4 stations. Delete one to add another.');
     assert.strictEqual(strings['limits.boards.reached.cta'], 'Got it');
     assert.strictEqual(strings['limits.lines_per_board.max'], '4');
-    assert.strictEqual(strings['limits.lines.reached.title'], 'Line Limit Reached');
-    assert.strictEqual(strings['limits.lines.reached.message'], 'Maximum of 4 lines reached for this station. Untick a line to select another.');
+    assert.strictEqual(strings['limits.lines.reached.title'], 'Line limit reached');
+    assert.strictEqual(strings['limits.lines.reached.message'], 'You can pick up to 4 lines at a station. Untick one to choose another.');
 
     // TWO limits, no third. A row ceiling was served here briefly; nothing
     // reads it and nothing should serve it. Asserted as absent so a re-add
@@ -6006,7 +6006,7 @@ test('station status: "Closed now" in a search, for Android with the flag, when 
     (Date as any).now = () => x.now;
     const label = async (client?: string) => {
         let body: any;
-        await StationController.searchStations({ query: { searchKey: 'high', mode: 'bus' }, headers: { 'x-stationly-client': client } } as any, { json: (b: any) => { body = b; }, status: () => ({ json: (b: any) => { body = b; } }) } as any);
+        await StationController.searchStations({ query: { searchKey: 'high', mode: 'bus' }, headers: { 'x-stationly-client': client } } as any, { set: () => {}, json: (b: any) => { body = b; }, status: () => ({ json: (b: any) => { body = b; } }) } as any);
         return body[0].secondaryLabel;
     };
     const post = (...ids: string[]) => S.ingest(x.post({ group: 'bus', at: ++x.now, notices: ids.map(id => x.notice('closed', id)), statuses: [] }), x.now);
@@ -6128,6 +6128,21 @@ test('platform overview: accounts on Android and iOS count as both, and windows 
     assert.strictEqual(o.versions.ios[0].active30, 2);
     assert.deepStrictEqual(o.versions.android.find(v => v.version === '1.9'), { version: '1.9', active30: 0, all: 1 });
     assert.deepStrictEqual(o.supporters, { ever: 1, active: 1 });
+});
+
+test('platform overview: rail-ready counts devices seen in 30 days on at least the rail version floor', () => {
+    const now = Date.UTC(2026, 11, 26, 12);
+    const H = 3600_000;
+    const users = [
+        insightUser('a', [{ deviceId: '1', platform: 'android', appVersion: '2.0.1', lastSeen: now - H }]),
+        insightUser('b', [{ deviceId: '2', platform: 'android', appVersion: '2.0.0', lastSeen: now - H }]),
+        insightUser('c', [{ deviceId: '3', platform: 'android', appVersion: '2.1 (60)', lastSeen: now - 40 * 24 * H }]),
+        insightUser('d', [{ deviceId: '4', platform: 'ios', appVersion: '1.2', lastSeen: now - H }]),
+        insightUser('e', [{ deviceId: '5', platform: 'ios', appVersion: '', lastSeen: now - H }]),
+    ];
+    const o = buildPlatformOverview(users, now, 0, 31 * 24 * H, { android: '2.0.1', ios: '1.2' });
+    assert.deepStrictEqual(o.railReady.android, { minVersion: '2.0.1', active30: 2, ready: 1 }, 'the 40-day-old 2.1 is not active');
+    assert.deepStrictEqual(o.railReady.ios, { minVersion: '1.2', active30: 2, ready: 1 }, 'no version is never ready');
 });
 
 test('usage: both-platform accounts, daily actives, funnels and breakdowns from activity docs', () => {
@@ -6665,6 +6680,50 @@ test('bus: every place the stops reach gets a chip, even one TfL names by anothe
     const out = LineController.directionsFor(b11, 'tb11', 'BX', 'bus');
     assert.deepStrictEqual(out[0].destinations.map((d: any) => d.id).sort(), ['SA_E', 'YW']);
     assert.deepStrictEqual(out[0].upcomingStops.map((s: any) => s.id), ['M'], 'the trunk is what both share');
+});
+
+test('search: punctuation-blind, mode inside the sieves, the station named first (2026-12-25)', async () => {
+    const st = (id: string, name: string, modes: string[], extra: any = {}) =>
+        ({ naptanId: id, commonName: name, modes: Object.fromEntries(modes.map(m => [m, {}])), ...extra }) as any;
+    const all = [
+        st('940GZZLUECT', "Earl's Court Underground Station", ['tube'], { lat: 51.4914, lon: -0.1934 }),
+        st('910GEARLFLD', 'Earlsfield Rail Station', ['national-rail']),
+        st('490EARLS1', 'Earlsfield Station', ['bus']),
+        st('940GZZLUSPU', "St. Paul's Underground Station", ['tube']),
+        st('490STPAULS', 'St Pauls Road', ['bus']),
+        st('940GZZLUSBC', "Shepherd's Bush (Central) Underground Station", ['tube']),
+        st('490SHEPB', 'Shepherds Bush Green', ['bus']),
+        st('940GZZLUKSX', "King's Cross St. Pancras Underground Station", ['tube'], { lat: 51.5308, lon: -0.1238 }),
+        st('940GZZLUBKE', 'Barkingside Underground Station', ['tube'], { lat: 51.5856, lon: 0.0886 }),
+        st('940GZZLUEAC', 'Elephant & Castle Underground Station', ['tube']),
+    ];
+    const prev = DataCacheService.getAllStations;
+    (DataCacheService as any).getAllStations = () => all;
+    const tube = (s: any) => DataCacheService.stationServesMode(s, 'tube');
+    const names = (q: string) => DataCacheService.searchStationsByQuery(q, tube).map((s: any) => s.commonName);
+    try {
+        assert.deepStrictEqual(names('Earls'), ["Earl's Court Underground Station"], 'not hidden by the Earlsfield stops');
+        assert.deepStrictEqual(names('earls court'), ["Earl's Court Underground Station"]);
+        assert.deepStrictEqual(names('St Pauls'), ["St. Paul's Underground Station"]);
+        assert.deepStrictEqual(names("st. paul's"), ["St. Paul's Underground Station"]);
+        assert.deepStrictEqual(names('Shepherds Bush'), ["Shepherd's Bush (Central) Underground Station"]);
+        assert.deepStrictEqual(names('Kings Cross'), ["King's Cross St. Pancras Underground Station"]);
+        assert.deepStrictEqual(names('elephant and castle'), ['Elephant & Castle Underground Station']);
+        assert.deepStrictEqual(names("'"), [], 'nothing to look for');
+        assert.ok(DataCacheService.searchStationsByQuery('Earls').some((s: any) => s.naptanId === '490EARLS1'), 'with no mode, the stops still come');
+        assert.strictEqual(DataCacheService.searchText("  St. Paul's & Co\u2019s  "), 'st pauls and cos');
+
+        let body: any;
+        const res = { set: () => {}, json: (b: any) => { body = b; }, status: () => ({ json: (b: any) => { body = b; } }) } as any;
+        await StationController.searchStations({ query: { searchKey: 'kings', mode: 'tube', lat: '51.5856', lon: '0.0886' }, headers: {} } as any, res);
+        assert.deepStrictEqual(body.map((o: any) => o.label),
+            ["King's Cross St. Pancras Underground Station", 'Barkingside Underground Station'],
+            'Barkingside is nearer, but only has the letters inside a word');
+        await StationController.searchStations({ query: { searchKey: 'Earls', mode: 'tube' }, headers: {} } as any, res);
+        assert.deepStrictEqual(body.map((o: any) => o.label), ["Earl's Court Underground Station"], 'through the endpoint too');
+    } finally {
+        (DataCacheService as any).getAllStations = prev;
+    }
 });
 
 main();
