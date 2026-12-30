@@ -436,17 +436,25 @@ export class RailStationOperators {
 
     /**
      * The companies that serve [stationId] as far as this worker knows without
-     * asking anyone: the index, what it has read since, and what it has seen
-     * and not yet written. Sorted codes; empty for a station never seen.
+     * asking anyone: the index, what it has read or written since the index was
+     * read, and what it has seen and not yet written. Sorted codes; empty for a
+     * station never seen.
+     *
+     * This worker's own copy only adds what is newer than the index: its copy
+     * refreshes only when the station's settings are opened, so an older entry
+     * there may be one removed by hand or by a copy since, and the index (kept
+     * up to date every few minutes) is right about it (PR #211 review: a removed
+     * company stayed in search for days).
      */
     static cached(stationId: string): string[] {
         const cutoff = this.keptSince(this.now());
         const codes = new Set<string>();
-        const add = (ops?: Record<string, number>) => {
-            for (const [code, at] of Object.entries(ops ?? {})) if (at >= cutoff) codes.add(code);
-        };
-        add(this.index.get(stationId));
-        add(this.known.get(stationId)?.ops);
+        const indexed = this.index.get(stationId);
+        for (const [code, at] of Object.entries(indexed ?? {})) if (at >= cutoff) codes.add(code);
+        const newerThan = indexed ? this.indexNewest : -Infinity;
+        for (const [code, at] of Object.entries(this.known.get(stationId)?.ops ?? {})) {
+            if (at >= cutoff && at > newerThan) codes.add(code);
+        }
         for (const code of Object.keys(this.pending.get(stationId) ?? {})) codes.add(code);
         return [...codes].sort();
     }

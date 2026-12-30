@@ -1949,6 +1949,41 @@ test('removed by hand or by a copy: a re-read replaces what the server holds, no
     }
 });
 
+test('station search: a company removed since is not added back from a worker\'s older copy (PR #211 review)', async () => {
+    const origStore = RailStationOperators.store, origNow = RailStationOperators.now, origLearn = RailStationOperators.learning;
+    const day = 86_400_000;
+    let t = Date.UTC(2026, 11, 30, 12, 0);
+    let stored: Record<string, number> = { GW: t - day, XR: t - day };
+    RailStationOperators.store = {
+        async read() { return { ops: { ...stored }, probedAt: t }; },
+        async merge() {},
+        async all() { return new Map([['9100PADTON', { ...stored }]]); },
+    };
+    RailStationOperators.now = () => t;
+    RailStationOperators.learning = false;
+    RailStationOperators.reset();
+    try {
+        await RailStationOperators.loadIndex();
+        assert.deepStrictEqual(await RailStationOperators.list('9100PADTON', 'PAD'), ['GW', 'XR'], 'settings opened: this worker holds XR');
+        // XR removed by hand (or by a copy); the index is read again, settings are not opened.
+        stored = { GW: t - day };
+        t += 5 * 60_000;
+        await RailStationOperators.loadIndex();
+        assert.deepStrictEqual(RailStationOperators.cached('9100PADTON'), ['GW'], 'search: gone with the next index read');
+        // What this worker read after the index still counts until the index has it.
+        t += 60_000;
+        stored = { GW: t - day, HX: t };
+        t += RailStationOperators.CACHE_MS + 1;
+        assert.deepStrictEqual(await RailStationOperators.list('9100PADTON', 'PAD'), ['GW', 'HX']);
+        assert.deepStrictEqual(RailStationOperators.cached('9100PADTON'), ['GW', 'HX'], 'newer than the index: shown');
+        // A station the index does not hold: this worker's copy is all there is.
+        assert.deepStrictEqual(RailStationOperators.cached('9100NOTINDEXED'), []);
+    } finally {
+        RailStationOperators.store = origStore; RailStationOperators.now = origNow; RailStationOperators.learning = origLearn;
+        RailStationOperators.reset();
+    }
+});
+
 test('reach sizes: one read a day per station, a failed read counts 0 for a while', async () => {
     const origStore = RailStationReach.store;
     const origNow = RailStationReach.now;

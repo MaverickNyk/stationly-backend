@@ -258,8 +258,9 @@ What follows from it:
   in the staging record (delete the code from `ops`, or the station from `to`
   and `n`, and set `updatedAt` to now so the companies index notices), then
   copy again. A franchise change is the usual case. Servers drop it within
-  about 10 minutes of reading the record again, no restart: a fresh read
-  replaces what a server holds (PR #211 review).
+  about 10 minutes, no restart: a fresh read replaces what a server holds,
+  and station search trusts the companies index over a server's older copy
+  (PR #211 review).
 - **"No direct trains" (`confident`)** still needs slots seen in the last 35
   days (`RailStationReach.CONFIDENT_DAYS`): the slots are kept, the trust in
   them lapses. With learning stopped, the app goes back to hinting a month or
