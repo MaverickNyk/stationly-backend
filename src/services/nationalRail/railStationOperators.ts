@@ -270,10 +270,14 @@ export class RailStationOperators {
         let known = this.known.get(stationId);
         if (!known || now - known.readAt > this.CACHE_MS) {
             let doc: OperatorsDoc | null = null;
-            try { doc = await this.store.read(stationId); }
+            let read = false;
+            try { doc = await this.store.read(stationId); read = true; }
             catch (e: any) { console.warn(`RAIL_OPERATORS: could not read ${stationId}: ${e?.message ?? e}`); }
-            const ops = { ...(doc?.ops ?? {}) };
-            for (const [code, at] of Object.entries(known?.ops ?? {})) ops[code] = Math.max(ops[code] ?? 0, at);
+            // Read: the stored record replaces this worker's copy, so a company
+            // removed by hand (or by a copy) goes within [CACHE_MS], no restart
+            // (PR #211 review). It holds everything this worker wrote; what is
+            // still waiting is added on the way out. Not read: keep what it had.
+            const ops = { ...((read ? doc?.ops : known?.ops) ?? {}) };
             known = { ops, probedAt: Math.max(doc?.probedAt ?? 0, known?.probedAt ?? 0), readAt: now };
             this.known.set(stationId, known);
         }

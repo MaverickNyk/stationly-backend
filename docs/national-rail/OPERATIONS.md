@@ -256,9 +256,15 @@ What follows from it:
   (2026-12-30): after the 2027-01-04 sweeps.
 - **A company or route that ends is not forgotten by itself.** Remove it by hand
   in the staging record (delete the code from `ops`, or the station from `to`
-  and `n`), then copy again. A franchise change is the usual case.
-- **"No direct trains" (`confident`)** counts every slot ever seen, so once a
-  station is confident it stays so.
+  and `n`, and set `updatedAt` to now so the companies index notices), then
+  copy again. A franchise change is the usual case. Servers drop it within
+  about 10 minutes of reading the record again, no restart: a fresh read
+  replaces what a server holds (PR #211 review).
+- **"No direct trains" (`confident`)** still needs slots seen in the last 35
+  days (`RailStationReach.CONFIDENT_DAYS`): the slots are kept, the trust in
+  them lapses. With learning stopped, the app goes back to hinting a month or
+  so later instead of blocking a direct train that started since (PR #211
+  review).
 - **The timetable import's trust still lapses** 35 days after the last import
   (`TIMETABLE_TRUST_DAYS` in `railStationReach.ts`): that is trust in a file
   that may be out of date, not learned data. What the import wrote stays.
@@ -533,8 +539,11 @@ Learning, on top of the watched boards (2026-12-24):
   `RAIL_LEARN_CALLS_PER_HOUR` (default 600, capped at 3,000) on one plain
   board a station, every station in turn: about 9 hours for all 2,600 (most
   cost two calls), at a different time each day, so every time of day and
-  every weekday is seen over the weeks. Stations with a live board held are skipped. A refusal that is not
-  the spike arrest pauses it for 15 minutes. With the watched boards above
+  every weekday is seen over the weeks. Stations with a live board held are skipped. A refused key, a quota
+  refusal or five server errors in a row pause it for 15 minutes; one
+  station's server error only skips that station (`railFailure.ts`, shared
+  with the sweep: GLT gets a 500 every time, and until PR #211 the round asked
+  it every 15 minutes and never moved on). With the watched boards above
   (up to about 870 an hour for 4 stations), 600 keeps staging under 1,500.
 - Operators: one look two hours either side of now, at most once a day per
   station, only for stations whose settings are opened (2 calls).

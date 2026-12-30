@@ -212,7 +212,8 @@ settings. Learned, as operators are, not read from the board of the moment.
   read as phone signal (owner, 2026-12-25).
 - `confident`: the station's own board has been seen in at least 90% of the
   week's two-hour slots (04:00 to midnight, every day of the week) within 35
-  days (`RAIL_REACH_CONFIDENT_SHARE`, 0 to 1). Only then may a client say a
+  days (`RailStationReach.CONFIDENT_DAYS`; the slots are kept for good, the
+  trust lapses) (`RAIL_REACH_CONFIDENT_SHARE`, 0 to 1). Only then may a client say a
   station is not reached. `coverage` is that share.
 - Reads the board of the moment first (the same call the app's own board
   request makes, so no extra one), so a station opened for the first time

@@ -19,7 +19,9 @@ import { RailStationService } from '../railStationService';
  *    watched, and production's copy never empties by itself.
  *  - [confident] says when "not reached" can be trusted: the station's own
  *    board has been seen in most two-hour slots of every day of the week
- *    (04:00 to midnight, Sunday to Saturday), ever ([KEEP_DAYS]). A watched
+ *    (04:00 to midnight, Sunday to Saturday) within [CONFIDENT_DAYS]: the data
+ *    is kept for good, but the trust it gives lapses, so a station nobody
+ *    looks at any more goes back to hinting (PR #211 review). A watched
  *    station gets there in a week; one only looked at by the learning round
  *    (RailLearnRound) takes longer. Until then the app only hints, never blocks.
  *
@@ -235,6 +237,13 @@ export class RailStationReach {
     static keptSince(now: number): number {
         return Number.isFinite(this.KEEP_DAYS) ? now - this.KEEP_DAYS * 86_400_000 : -Infinity;
     }
+    /**
+     * How recent the slots must be for [confident]: 35 days. Not learned data
+     * (the slots stay for good); trust in them. With learning stopped, a
+     * station's "no direct trains" would otherwise block for good, even after
+     * a new direct train starts (PR #211 review): the app goes back to hinting.
+     */
+    static readonly CONFIDENT_DAYS = 35;
     /** A pair already written is written again at most this often. */
     static readonly REFRESH_SEEN_MS = 3 * 86_400_000;
     static readonly CACHE_MS = 10 * 60_000;
@@ -417,16 +426,21 @@ export class RailStationReach {
         let known = this.known.get(stationId);
         if (!known || now - known.readAt > this.CACHE_MS) {
             let doc: ReachDoc | null = null;
-            try { doc = await this.store.read(stationId); }
+            let read = false;
+            try { doc = await this.store.read(stationId); read = true; }
             catch (e: any) { console.warn(`RAIL_REACH: could not read ${stationId}: ${e?.message ?? e}`); }
-            const to = { ...(doc?.to ?? {}) };
-            for (const [id, at] of Object.entries(known?.to ?? {})) to[id] = Math.max(to[id] ?? 0, at);
-            // The stored count already holds what this worker wrote; keep the larger.
-            const n = { ...(doc?.n ?? {}) };
-            for (const [id, k] of Object.entries(known?.n ?? {})) n[id] = Math.max(n[id] ?? 0, k);
-            const slots = { ...(doc?.slots ?? {}) };
-            for (const [slot, at] of Object.entries(known?.slots ?? {})) slots[slot] = Math.max(slots[slot] ?? 0, at);
-            known = { to, n, slots, timetable: doc?.timetable === true || known?.timetable === true, readAt: now };
+            // Read: the stored record replaces this worker's copy, so a destination
+            // removed by hand (or by a copy) goes within [CACHE_MS], no restart
+            // (PR #211 review). It holds everything this worker wrote; what is
+            // still waiting is added below. Not read: keep what this worker had.
+            const from = read ? doc : known;
+            known = {
+                to: { ...(from?.to ?? {}) },
+                n: { ...(from?.n ?? {}) },
+                slots: { ...(from?.slots ?? {}) },
+                timetable: from?.timetable === true,
+                readAt: now,
+            };
             this.known.set(stationId, known);
         }
         // The board held now counts too, so a station opened for the first time
@@ -441,7 +455,7 @@ export class RailStationReach {
         for (const id of Object.keys(w?.to ?? {})) ids.add(id);
         const slots = { ...known.slots };
         for (const [slot, at] of Object.entries(w?.slots ?? {})) slots[slot] = Math.max(slots[slot] ?? 0, at);
-        const coverage = coverageOf(slots, cutoff);
+        const coverage = coverageOf(slots, now - this.CONFIDENT_DAYS * 86_400_000);
         const share = this.confidentShare();
         const count = (id: string) => (known!.n[id] ?? 0) + (w?.n[id] ?? 0);
         const counted = [...ids].filter(id => count(id) > 0);

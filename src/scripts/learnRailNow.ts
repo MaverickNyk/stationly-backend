@@ -38,6 +38,7 @@
  */
 import * as fs from 'fs';
 import * as path from 'path';
+import { afterFailure, isServerError } from '../services/nationalRail/railFailure';
 import { db } from '../config/firebase';
 import { RAIL_COLLECTION } from '../models/railStation';
 import { RailStationService } from '../services/railStationService';
@@ -51,10 +52,14 @@ const ONLY_UNKNOWN = process.argv.includes('--only-unknown');
 const TFL_OWN = new Set(['LO', 'XR']);
 const FLUSH_EVERY = 50;
 /**
- * Stations between saves to Firestore. A big station gains destinations from
- * many boards, so each save could rewrite it again: saving every 50 meant about
- * 52 saves a sweep, thousands of writes against staging's 20,000 a day
- * (2026-12-29). Every 500 means about 6; a crash loses at most 500 looks.
+ * Stations between saves of destinations (RailStationReach) to Firestore. A big
+ * station gains destinations from many boards, so each save could rewrite it
+ * again: saving every 50 meant about 52 saves a sweep, thousands of writes
+ * against staging's 20,000 a day (2026-12-29). Every 500 means about 6; a crash
+ * loses at most 500 looks. Companies (RailStationOperators) keep their own
+ * 30-second timer during a sweep too; that costs little, since a company is
+ * written only when it is new to a station or was last written 3 or more days
+ * ago (PR #211 review).
  */
 export const SAVE_EVERY = 500;
 
@@ -68,20 +73,8 @@ function keyProject(): string {
     return JSON.parse(fs.readFileSync(file, 'utf8')).project_id;
 }
 
-/** Server errors in a row that mean National Rail is down, not one bad station. */
-export const SERVER_ERRORS_IN_A_ROW = 5;
-
-/**
- * What a failed look means for the sweep: 'stop' for a refused key or quota,
- * or for the SERVER_ERRORS_IN_A_ROW-th server error in a row; 'skip' for
- * anything else (the spike arrest, one station's 5xx, a timeout).
- */
-export function afterFailure(why: string, busy: boolean, serverErrorsInRow: number): 'stop' | 'skip' {
-    if (busy) return 'skip';
-    if (/HTTP (401|403|429)\b/.test(why)) return 'stop';
-    if (/HTTP 5\d\d\b/.test(why)) return serverErrorsInRow >= SERVER_ERRORS_IN_A_ROW ? 'stop' : 'skip';
-    return 'skip';
-}
+// The skip-or-stop rule is shared with the background round (railFailure.ts).
+export { afterFailure, SERVER_ERRORS_IN_A_ROW } from '../services/nationalRail/railFailure';
 
 export function sweepBudget(raw: string | undefined): number {
     const n = Number(raw);
@@ -162,7 +155,7 @@ async function main() {
             if (!WRITE) console.log(`  ${station.crs} ${station.shortName || station.name}: ${seen.sort().join(' ') || 'no trains now'}`);
         } catch (e: any) {
             const why = String(e?.message ?? e);
-            serverErrorsInRow = /HTTP 5\d\d\b/.test(why) ? serverErrorsInRow + 1 : 0;
+            serverErrorsInRow = isServerError(why) ? serverErrorsInRow + 1 : 0;
             if (afterFailure(why, !!e?.busy, serverErrorsInRow) === 'stop') {
                 console.error(`stopped at ${station.crs} after ${looked} stations: ${why}. Run again with --only-unknown to carry on.`);
                 break;
