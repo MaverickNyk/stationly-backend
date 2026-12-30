@@ -14,11 +14,12 @@ import { RailStationService } from '../railStationService';
  *  - every rail board stored in PredictionCache gives, for each train, its
  *    station and every stop after it; each stop reaches every later one
  *    (reachPairs). So one watched board teaches every station down its lines.
- *  - each pair is kept [KEEP_DAYS] days from when it was last seen, so a
- *    Sunday-only train stays known all week once a Sunday has been watched.
+ *  - each pair is kept for good once seen ([KEEP_DAYS]; owner, 2026-12-30,
+ *    was 35 days), so a Sunday-only train stays known once a Sunday has been
+ *    watched, and production's copy never empties by itself.
  *  - [confident] says when "not reached" can be trusted: the station's own
  *    board has been seen in most two-hour slots of every day of the week
- *    (04:00 to midnight, Sunday to Saturday) within [KEEP_DAYS]. A watched
+ *    (04:00 to midnight, Sunday to Saturday), ever ([KEEP_DAYS]). A watched
  *    station gets there in a week; one only looked at by the learning round
  *    (RailLearnRound) takes longer. Until then the app only hints, never blocks.
  *
@@ -30,8 +31,8 @@ import { RailStationService } from '../railStationService';
  * National Rail's timetable (src/scripts/importRailTimetable.ts) writes the
  * same maps, and `tt: { weekday, saturday, sunday }`: when each kind of day's
  * timetable was last read for this station. Read for all three within
- * [KEEP_DAYS], "not reached" is trusted at once ([timetableComplete]); it
- * lapses by itself if the import stops. `timetable: true`, written by hand,
+ * [TIMETABLE_TRUST_DAYS], "not reached" is trusted at once
+ * ([timetableComplete]); it lapses by itself if the import stops. `timetable: true`, written by hand,
  * still counts.
  */
 
@@ -85,14 +86,22 @@ const firestoreStore: ReachStore = {
 };
 
 /**
+ * How long a timetable read is trusted to say "no direct trains". Not learned
+ * data: what was read stays for good ([RailStationReach.KEEP_DAYS]); only the
+ * trust lapses if the import stops, since a timetable says nothing about
+ * trains added after it.
+ */
+export const TIMETABLE_TRUST_DAYS = 35;
+
+/**
  * Whether the timetable has been read for every kind of day, a weekday, a
- * Saturday and a Sunday, within [RailStationReach.KEEP_DAYS] of [now]: only
+ * Saturday and a Sunday, within [TIMETABLE_TRUST_DAYS] of [now]: only
  * then does a station missing from it mean no direct trains (a Sunday-only
  * train is in Sunday's timetable alone).
  */
 export function timetableComplete(tt: unknown, now: number): boolean {
     if (!tt || typeof tt !== 'object') return false;
-    const cutoff = now - RailStationReach.KEEP_DAYS * 86_400_000;
+    const cutoff = now - TIMETABLE_TRUST_DAYS * 86_400_000;
     return (['weekday', 'saturday', 'sunday'] as const).every(k => {
         const at = (tt as Record<string, unknown>)[k];
         return typeof at === 'number' && Number.isFinite(at) && at >= cutoff && at <= now + 86_400_000;
@@ -217,7 +226,15 @@ export interface ReachWaitingSaved {
 }
 
 export class RailStationReach {
-    static readonly KEEP_DAYS = 35;
+    /**
+     * How long a destination, a slot and a count stay known after last seen:
+     * for good (owner, 2026-12-30; was 35 days). [keptSince] is the one place it is read.
+     */
+    static readonly KEEP_DAYS = Infinity;
+    /** The oldest last-seen time still kept at [now]: -Infinity while [KEEP_DAYS] is for good. */
+    static keptSince(now: number): number {
+        return Number.isFinite(this.KEEP_DAYS) ? now - this.KEEP_DAYS * 86_400_000 : -Infinity;
+    }
     /** A pair already written is written again at most this often. */
     static readonly REFRESH_SEEN_MS = 3 * 86_400_000;
     static readonly CACHE_MS = 10 * 60_000;
@@ -232,8 +249,8 @@ export class RailStationReach {
 
     /**
      * A slot already written is written again at most this often: 3 days, as a
-     * pair ([REFRESH_SEEN_MS]). A slot is kept [KEEP_DAYS], so nothing is lost,
-     * and at 20 hours almost every learning round rewrote its stations' slots,
+     * pair ([REFRESH_SEEN_MS]). A slot is kept for good ([KEEP_DAYS]), so nothing
+     * is lost, and at 20 hours almost every learning round rewrote its stations' slots,
      * about 6,800 writes a day for slots alone (PR #208 review).
      */
     static readonly REFRESH_SLOT_MS = 3 * 86_400_000;
@@ -417,7 +434,7 @@ export class RailStationReach {
         const held = PredictionCache.peekFresh(stationId, RailBoardService.MAX_AGE_MS);
         if (held && this.learning) this.observe(stationId, held);
 
-        const cutoff = now - this.KEEP_DAYS * 86_400_000;
+        const cutoff = this.keptSince(now);
         const ids = new Set<string>();
         for (const [id, at] of Object.entries(known.to)) if (at >= cutoff) ids.add(id);
         const w = this.pending.get(stationId);
@@ -452,13 +469,13 @@ export class RailStationReach {
 
     /**
      * How many stations each of [ids]' own trains were counted reaching in the
-     * last [KEEP_DAYS], for ranking suggestions: from memory when read in the
-     * last day, otherwise one read each, together. A failed read counts 0 and
+     * kept days ([KEEP_DAYS], for good), for ranking suggestions: from memory
+     * when read in the last day, otherwise one read each, together. A failed read counts 0 and
      * is tried again in ten minutes, never blocking the answer.
      */
     static async reachSizes(ids: string[]): Promise<Record<string, number>> {
         const now = this.now();
-        const cutoff = now - this.KEEP_DAYS * 86_400_000;
+        const cutoff = this.keptSince(now);
         const out: Record<string, number> = {};
         const missing: string[] = [];
         for (const id of new Set(ids)) {

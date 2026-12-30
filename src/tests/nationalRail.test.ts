@@ -28,7 +28,7 @@ import { RailInterchange, TflStop, nameReach, nameWords, sharesName } from '../s
 import { RailStationOperators, operatorCodesIn, operatorsByStation, railLearningOn } from '../services/nationalRail/railStationOperators';
 import { plan as copyPlan, refusal as copyRefusal } from '../scripts/copyRailLearning';
 import { RailLearningReplica } from '../services/nationalRail/railLearningReplica';
-import { sweepBudget, sweepOrder } from '../scripts/learnRailNow';
+import { sweepBudget, sweepOrder, afterFailure, SERVER_ERRORS_IN_A_ROW, SAVE_EVERY } from '../scripts/learnRailNow';
 import { parseNaptanRail, refresh, shortNameOf } from '../scripts/refreshRailStations';
 import { RailStationReach, reachPairs, londonSlot, coverageOf, SERVICE_SLOTS } from '../services/nationalRail/railStationReach';
 import { RailLearnRound } from '../services/nationalRail/railLearnRound';
@@ -277,6 +277,24 @@ test('learning sweep: unknown stations first, a budget within the licence (2026-
     assert.strictEqual(sweepBudget('1200'), 1200);
 });
 
+test('learning sweep: one station\'s server error skips it, a refused key or quota stops the sweep', () => {
+    const gone = "National Rail unavailable for '9100GLNRTHS': HTTP 500";
+    // GLT gets a 500 every time: both December sweeps stopped there.
+    assert.strictEqual(afterFailure(gone, false, 1), 'skip');
+    assert.strictEqual(afterFailure(gone, false, SERVER_ERRORS_IN_A_ROW - 1), 'skip');
+    // Several in a row looks like National Rail itself being down.
+    assert.strictEqual(afterFailure(gone, false, SERVER_ERRORS_IN_A_ROW), 'stop');
+    assert.strictEqual(afterFailure('National Rail unavailable: HTTP 401', false, 0), 'stop');
+    assert.strictEqual(afterFailure('National Rail unavailable: HTTP 403', false, 0), 'stop');
+    assert.strictEqual(afterFailure('National Rail unavailable: HTTP 429', false, 0), 'stop');
+    // The spike arrest is busy, not a refusal; timeouts and others skip.
+    assert.strictEqual(afterFailure('National Rail unavailable: HTTP 429', true, 0), 'skip');
+    assert.strictEqual(afterFailure('timeout after 10000 ms', false, 0), 'skip');
+    assert.strictEqual(afterFailure('HTTP 4290', false, 0), 'skip');
+    // About 6 saves a sweep of 2,611 stations, not 52 (each can rewrite a big station).
+    assert.ok(Math.ceil(2611 / SAVE_EVERY) <= 6);
+});
+
 test('twin pairing: the shared companies index only, the same on every worker (2026-12-26)', async () => {
     const origStore = RailStationOperators.store, origNow = RailStationOperators.now;
     const now = Date.UTC(2026, 11, 26, 12);
@@ -288,9 +306,9 @@ test('twin pairing: the shared companies index only, the same on every worker (2
     try {
         await RailStationOperators.loadIndex();
         assert.strictEqual(RailStationOperators.indexLoaded(), true);
-        assert.deepStrictEqual(RailStationOperators.indexed('9100PADTON'), ['GW'], 'a company not seen for 35 days has gone');
+        assert.deepStrictEqual(RailStationOperators.indexed('9100PADTON'), ['GW', 'XR'], 'a company not seen for 90 days is still known: kept for good (owner, 2026-12-30)');
         RailStationOperators.observe('9100PADTON', { trainServices: [{ operatorCode: 'HX' }] });
-        assert.deepStrictEqual(RailStationOperators.indexed('9100PADTON'), ['GW'], 'what one worker has seen since is not in it');
+        assert.deepStrictEqual(RailStationOperators.indexed('9100PADTON'), ['GW', 'XR'], 'what one worker has seen since is not in it');
         assert.deepStrictEqual(RailStationOperators.indexed('9100NONE'), []);
     } finally {
         RailStationOperators.store = origStore; RailStationOperators.now = origNow;
@@ -635,7 +653,7 @@ test('interchange: the Tube station beside a rail station, by place and name (20
     assert.strictEqual(nameReach(['euston'], ['barbican']), 0);
 });
 
-test('operators index: a search reads every station from memory, old companies dropped (2026-12-25)', async () => {
+test('operators index: a search reads every station from memory, old companies kept for good (2026-12-30)', async () => {
     const origStore = RailStationOperators.store;
     const origNow = RailStationOperators.now;
     const now = Date.UTC(2026, 11, 25, 12, 0);
@@ -656,7 +674,9 @@ test('operators index: a search reads every station from memory, old companies d
     try {
         assert.deepStrictEqual(RailStationOperators.cached('9100PADTON'), [], 'nothing before the index is read');
         assert.strictEqual(await RailStationOperators.loadIndex(), 2);
-        assert.deepStrictEqual(RailStationOperators.cached('9100PADTON'), ['GW', 'HX', 'XR'], 'sorted; 40 days old is gone');
+        assert.deepStrictEqual(RailStationOperators.cached('9100PADTON'), ['GW', 'HX', 'OLD', 'XR'], 'sorted; 40 days old is kept (owner, 2026-12-30)');
+        assert.strictEqual(RailStationOperators.keptSince(now), -Infinity, 'nothing expires');
+        assert.deepStrictEqual(RailStationOperators.indexed('9100PADTON'), ['GW', 'HX', 'OLD', 'XR'], 'the shared index keeps it too');
         assert.deepStrictEqual(RailStationOperators.cached('9100NOPE'), []);
         assert.strictEqual(reads, 0, 'no read a station');
         RailStationOperators.store = { async read() { return null; }, async merge() {}, async all() { throw new Error('quota'); } };
@@ -1323,7 +1343,7 @@ test('companies: around the board, two hours before and two to four after, the b
     }
 });
 
-test('companies: what a station is known for, a look once a day, old ones drop off', async () => {
+test('companies: what a station is known for, a look once a day, old ones kept for good', async () => {
     const DAY = 86_400_000;
     let now = 1_800_000_000_000;
     const saved: Record<string, { ops: Record<string, number>; probedAt: number }> = {
@@ -1346,15 +1366,15 @@ test('companies: what a station is known for, a look once a day, old ones drop o
     RailStationOperators.now = () => now;
     RailStationOperators.reset();
     try {
-        // Kept within 35 days, a first look adds the rest, the 40-day-old one is gone.
-        assert.deepStrictEqual(await RailStationOperators.list('9100KNGX', 'KGX'), ['GN', 'GR', 'HT']);
+        // Kept for good (owner, 2026-12-30): the 40-day-old one stays; a first look adds the rest.
+        assert.deepStrictEqual(await RailStationOperators.list('9100KNGX', 'KGX'), ['GN', 'GR', 'HT', 'XX']);
         assert.strictEqual(looks, 1);
         assert.strictEqual(saved['9100KNGX'].probedAt, now, 'the look is remembered');
         assert.ok(saved['9100KNGX'].ops.GN && saved['9100KNGX'].ops.HT, 'and what it found');
 
         // A board stored later adds its company; the next list has it.
         RailStationOperators.observe('9100KNGX', { lines: { 'national-rail': { dirs: { all: { preds: [{ operatorCode: 'LD' }] } } } } });
-        assert.deepStrictEqual(await RailStationOperators.list('9100KNGX', 'KGX'), ['GN', 'GR', 'HT', 'LD']);
+        assert.deepStrictEqual(await RailStationOperators.list('9100KNGX', 'KGX'), ['GN', 'GR', 'HT', 'LD', 'XX']);
         await RailStationOperators.flush();
         assert.ok(saved['9100KNGX'].ops.LD, 'written in the next batch');
         assert.strictEqual(looks, 1, 'no second look today');
@@ -1785,6 +1805,32 @@ test('search from a station: distances from there, nearer first among equal matc
     assert.strictEqual(mine[0].id, '9100KNGX');
 });
 
+test('learned reach is kept for good: a destination and slots seen 400 days ago still count (owner, 2026-12-30)', async () => {
+    const origStore = RailStationReach.store;
+    const origNow = RailStationReach.now;
+    const now = Date.UTC(2026, 11, 30, 12, 0);
+    const longAgo = now - 400 * 86_400_000;
+    RailStationReach.store = {
+        async read() {
+            return { to: { '9100WOKING': longAgo }, n: { '9100WOKING': 3 }, slots: Object.fromEntries(SERVICE_SLOTS.map(k => [k, longAgo])) } as any;
+        },
+        async merge() { /* not used */ },
+    };
+    RailStationReach.now = () => now;
+    RailStationReach.reset();
+    try {
+        assert.strictEqual(RailStationReach.keptSince(now), -Infinity, 'nothing expires');
+        const reach = await RailStationReach.get('9100WATRLMN');
+        assert.deepStrictEqual(reach.to, ['9100WOKING'], 'still a destination');
+        assert.strictEqual(reach.coverage, 1, 'old slots still count');
+        assert.strictEqual(coverageOf({ '0-02': longAgo }, RailStationReach.keptSince(now)) > 0, true);
+    } finally {
+        RailStationReach.store = origStore;
+        RailStationReach.now = origNow;
+        RailStationReach.reset();
+    }
+});
+
 test('reach sizes: one read a day per station, a failed read counts 0 for a while', async () => {
     const origStore = RailStationReach.store;
     const origNow = RailStationReach.now;
@@ -1794,7 +1840,7 @@ test('reach sizes: one read a day per station, a failed read counts 0 for a whil
         async read(id) {
             reads.push(id);
             if (id === 'BAD') throw new Error('offline');
-            const old = now - (RailStationReach.KEEP_DAYS + 1) * 86_400_000;
+            const old = now - 400 * 86_400_000;
             return { to: { a: now, b: now, c: old }, n: {}, slots: {} } as any;
         },
         async merge() { /* not used */ },
@@ -1802,7 +1848,7 @@ test('reach sizes: one read a day per station, a failed read counts 0 for a whil
     RailStationReach.now = () => now;
     RailStationReach.reset();
     try {
-        assert.deepStrictEqual(await RailStationReach.reachSizes(['A', 'BAD', 'A']), { A: 2, BAD: 0 }, 'only places seen in the kept days');
+        assert.deepStrictEqual(await RailStationReach.reachSizes(['A', 'BAD', 'A']), { A: 3, BAD: 0 }, 'a place seen 400 days ago still counts: learned data is kept for good');
         assert.deepStrictEqual(reads, ['A', 'BAD']);
         await RailStationReach.reachSizes(['A', 'BAD']);
         assert.deepStrictEqual(reads, ['A', 'BAD'], 'both remembered');

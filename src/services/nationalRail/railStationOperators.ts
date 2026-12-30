@@ -5,7 +5,7 @@ import { RailStationService } from '../railStationService';
 
 /**
  * Which train companies serve a National Rail station: every company seen on
- * its board in the last [KEEP_DAYS] days, so a station's settings can offer all
+ * its board, ever ([KEEP_DAYS]), so a station's settings can offer all
  * of them and not only the ones running at that moment (owner, 2026-12-24:
  * "the station might serve more trains"). London Kings Cross at 19:10 on
  * Christmas Eve had Great Northern alone on its board; LNER, Hull Trains,
@@ -27,7 +27,9 @@ import { RailStationService } from '../railStationService';
  *    evening finds little (Kings Cross on Christmas Eve, 17:40 to 23:40:
  *    Great Northern alone), and the next day's finds the rest.
  *
- * A company not seen for [KEEP_DAYS] days drops off (a franchise that ended).
+ * Kept for good (owner, 2026-12-30): learning stops once a sweep finds almost
+ * nothing new, and production only gets copies, so a 35-day expiry would have
+ * emptied both by itself. A franchise that ends is removed by hand.
  * Writes are batched and at most one per company per station per
  * [REFRESH_SEEN_MS] per worker; reads come from memory for [CACHE_MS].
  */
@@ -152,7 +154,15 @@ export function operatorCodesIn(payload: unknown): string[] {
 }
 
 export class RailStationOperators {
-    static readonly KEEP_DAYS = 35;
+    /**
+     * How long a company stays known after it was last seen: for good
+     * (owner, 2026-12-30; was 35 days). [keptSince] is the one place it is read.
+     */
+    static readonly KEEP_DAYS = Infinity;
+    /** The oldest last-seen time still kept at [now]: -Infinity while [KEEP_DAYS] is for good. */
+    static keptSince(now: number): number {
+        return Number.isFinite(this.KEEP_DAYS) ? now - this.KEEP_DAYS * 86_400_000 : -Infinity;
+    }
     /** A company already written for a station is written again at most this often. */
     static readonly REFRESH_SEEN_MS = 3 * 86_400_000;
     static readonly PROBE_EVERY_MS = 86_400_000;
@@ -242,9 +252,9 @@ export class RailStationOperators {
     }
 
     /**
-     * The companies that serve [stationId], sorted: seen within [KEEP_DAYS]
-     * days, on the board held now, and from a look either side of now when
-     * the station has not had one today. Never throws; with nothing known it
+     * The companies that serve [stationId], sorted: ever seen ([KEEP_DAYS]),
+     * on the board held now, and from a look either side of now when the
+     * station has not had one today. Never throws; with nothing known it
      * is the board's own companies, or none.
      */
     static async list(stationId: string, crs: string): Promise<string[]> {
@@ -288,7 +298,7 @@ export class RailStationOperators {
                     console.warn(`RAIL_OPERATORS: could not save ${stationId}: ${e?.message ?? e}`);
                     known.probedAt = retrySoon;
                     if (this.pending.has(stationId)) this.schedule();
-                    const cutoff = now - this.KEEP_DAYS * 86_400_000;
+                    const cutoff = this.keptSince(now);
                     const kept = new Set<string>();
                     for (const [code, at] of Object.entries(known.ops)) if (at >= cutoff) kept.add(code);
                     for (const code of Object.keys(this.pending.get(stationId) ?? {})) kept.add(code);
@@ -304,7 +314,7 @@ export class RailStationOperators {
         }
         if (this.pending.has(stationId)) this.schedule();
 
-        const cutoff = now - this.KEEP_DAYS * 86_400_000;
+        const cutoff = this.keptSince(now);
         const codes = new Set<string>();
         for (const [code, at] of Object.entries(known.ops)) if (at >= cutoff) codes.add(code);
         for (const code of Object.keys(this.pending.get(stationId) ?? {})) codes.add(code);
@@ -416,7 +426,7 @@ export class RailStationOperators {
      * has seen since. For answers phones keep, such as the station list's pairs.
      */
     static indexed(stationId: string): string[] {
-        const cutoff = this.now() - this.KEEP_DAYS * 86_400_000;
+        const cutoff = this.keptSince(this.now());
         return Object.entries(this.index.get(stationId) ?? {}).filter(([, at]) => at >= cutoff).map(([code]) => code).sort();
     }
 
@@ -426,7 +436,7 @@ export class RailStationOperators {
      * and not yet written. Sorted codes; empty for a station never seen.
      */
     static cached(stationId: string): string[] {
-        const cutoff = this.now() - this.KEEP_DAYS * 86_400_000;
+        const cutoff = this.keptSince(this.now());
         const codes = new Set<string>();
         const add = (ops?: Record<string, number>) => {
             for (const [code, at] of Object.entries(ops ?? {})) if (at >= cutoff) codes.add(code);

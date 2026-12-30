@@ -86,8 +86,9 @@ decisions behind it. Exact shapes are in `docs/national-rail/CONTRACT.md`.
 - Built once and kept; TfL stations change a few times a year.
 
 ### `railStationOperators.ts`: companies at each station
-- **What:** every company seen at a station in the last 35 days
-  (`KEEP_DAYS`), so settings can offer all of them, not only those running now.
+- **What:** every company ever seen at a station (`KEEP_DAYS`: kept for good
+  since 2026-12-30, was 35 days; docs/national-rail/OPERATIONS.md "Kept for
+  good"), so settings can offer all of them, not only those running now.
   Kings Cross on Christmas Eve evening showed Great Northern alone, but LNER,
   Hull Trains, Grand Central and Lumo all run there.
 - **How it learns:** every board held adds its companies to its station and to
@@ -113,8 +114,9 @@ decisions behind it. Exact shapes are in `docs/national-rail/CONTRACT.md`.
 - **How it learns:** each train on a board teaches every stop after it, from
   every stop before, so one watched board teaches a whole line.
 - **`confident`:** "no direct trains" is trusted only once most two-hour
-  slots of every day (04:00 to midnight) have been seen within 35 days, or a
-  full week of timetable has been read. Until then the app hints and never
+  slots of every day (04:00 to midnight) have been seen (ever, since
+  2026-12-30), or a full week of timetable has been read in the last 35 days
+  (`TIMETABLE_TRUST_DAYS`). Until then the app hints and never
   blocks.
 - **Cost decisions:** a station that learned a new destination or slot is
   saved within the hour; one with only counts to add waits for the daily write
