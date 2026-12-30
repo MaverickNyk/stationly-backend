@@ -86,8 +86,9 @@ decisions behind it. Exact shapes are in `docs/national-rail/CONTRACT.md`.
 - Built once and kept; TfL stations change a few times a year.
 
 ### `railStationOperators.ts`: companies at each station
-- **What:** every company seen at a station in the last 35 days
-  (`KEEP_DAYS`), so settings can offer all of them, not only those running now.
+- **What:** every company ever seen at a station (`KEEP_DAYS`: kept for good
+  since 2026-12-30, was 35 days; docs/national-rail/OPERATIONS.md "Kept for
+  good"), so settings can offer all of them, not only those running now.
   Kings Cross on Christmas Eve evening showed Great Northern alone, but LNER,
   Hull Trains, Grand Central and Lumo all run there.
 - **How it learns:** every board held adds its companies to its station and to
@@ -113,8 +114,10 @@ decisions behind it. Exact shapes are in `docs/national-rail/CONTRACT.md`.
 - **How it learns:** each train on a board teaches every stop after it, from
   every stop before, so one watched board teaches a whole line.
 - **`confident`:** "no direct trains" is trusted only once most two-hour
-  slots of every day (04:00 to midnight) have been seen within 35 days, or a
-  full week of timetable has been read. Until then the app hints and never
+  slots of every day (04:00 to midnight) have been seen in the last 35 days
+  (`CONFIDENT_DAYS`; the slots are kept for good, only the trust lapses), or a
+  full week of timetable has been read in the last 35 days
+  (`TIMETABLE_TRUST_DAYS`). Until then the app hints and never
   blocks.
 - **Cost decisions:** a station that learned a new destination or slot is
   saved within the hour; one with only counts to add waits for the daily write
@@ -136,9 +139,18 @@ decisions behind it. Exact shapes are in `docs/national-rail/CONTRACT.md`.
 - **Why:** a station nobody watches would never be learned.
 - **Decisions:** stations in id order from a saved place (a restart carries
   on); a station with a live board held is skipped; a round takes about 9
-  hours so each station is seen at a different time each day; any refusal
-  other than the spike arrest pauses it; the cursor is saved every 10 minutes.
+  hours so each station is seen at a different time each day; a refused key,
+  a quota refusal or five server errors in a row pause it, one station's
+  server error skips it (`railFailure.ts`); the cursor is saved every 10 minutes.
   The board is read for learning only, never stored or pushed.
+
+### `railFailure.ts`: skip or stop after a failed look
+- **What:** `afterFailure()`, shared by the sweep (`scripts/learnRailNow.ts`)
+  and the background round, so both treat failures alike.
+- **Decisions:** one station's 5xx skips that station (GLT gets a 500 every
+  time; it stopped both December sweeps and kept the round asking it every 15
+  minutes, PR #211 review); five in a row, a refused key (401, 403) or a quota
+  429 stop; the gateway's spike arrest only skips.
 
 ### `railLearningReplica.ts`: production's copy of the learning
 - **What:** on a server with learning off, both stores are held like TfL's

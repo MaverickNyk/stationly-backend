@@ -98,8 +98,9 @@ Same option shape as TfL search:
   in `nationalRailSelection.ts`: a name is not enough, Birmingham
   International and Rhoose say no "airport"). A client draws only the marks it
   knows and ignores the rest.
-- `operators` (2026-12-25): the train companies seen calling here in the last
-  35 days, codes sorted, from each worker's memory of `railStationOperators`
+- `operators` (2026-12-25): the train companies ever seen calling here (kept
+  for good since 2026-12-30, was 35 days), codes sorted, from each worker's
+  memory of `railStationOperators`
   (the whole collection read every 3 hours while the rail switch is on, plus
   what the worker has seen since). Never a read or a National Rail call per
   result. Empty for a station never seen; a client then shows no line.
@@ -157,7 +158,7 @@ choice in station settings: not only those on its board right now.
 ```
 
 - Learned (no timetable yet): every rail board stored adds its companies to
-  its station and to every station its trains call at, kept 35 days, plus one look two hours either side of now at most once a day per
+  its station and to every station its trains call at, kept for good (was 35 days until 2026-12-30), plus one look two hours either side of now at most once a day per
   station (`RailStationOperators`). Sorted; may be empty.
 - `id` is the station's own id, whichever of its ids was asked for.
 - 400 for an id that is not `9100…`, 503 with the rail switch off or the
@@ -178,8 +179,9 @@ settings. Learned, as operators are, not read from the board of the moment.
   "confident": true, "coverage": 0.93 }
 ```
 
-- `to`: every station a train from here was seen calling at in the last 35
-  days (`RailStationReach.KEEP_DAYS`), sorted. Learned from every stored board
+- `to`: every station a train from here was ever seen calling at
+  (`RailStationReach.KEEP_DAYS`: for good since 2026-12-30, was 35 days),
+  sorted. Learned from every stored board
   (each stop reaches every later one, so one watched board teaches the
   stations down its lines) and from the learning round.
 - `top` (reworked 2026-12-25 after a product and design review; owner: "show
@@ -210,7 +212,8 @@ settings. Learned, as operators are, not read from the board of the moment.
   read as phone signal (owner, 2026-12-25).
 - `confident`: the station's own board has been seen in at least 90% of the
   week's two-hour slots (04:00 to midnight, every day of the week) within 35
-  days (`RAIL_REACH_CONFIDENT_SHARE`, 0 to 1). Only then may a client say a
+  days (`RailStationReach.CONFIDENT_DAYS`; the slots are kept for good, the
+  trust lapses) (`RAIL_REACH_CONFIDENT_SHARE`, 0 to 1). Only then may a client say a
   station is not reached. `coverage` is that share.
 - Reads the board of the moment first (the same call the app's own board
   request makes, so no extra one), so a station opened for the first time
