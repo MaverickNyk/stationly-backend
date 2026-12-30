@@ -30,7 +30,7 @@
  * trains".
  *
  * What is written, per station (merged, never replacing what learning holds):
- *  - operators: `ops.<code>`: the day read (kept 35 days from it, as learning's);
+ *  - operators: `ops.<code>`: the day read (kept for good, as learning's);
  *  - reach: `to.<station>`: the day read; `n.<station>` += trains a day, once
  *    per service date (`ttDays` remembers which dates were added); `tt.<kind>`:
  *    the day read, for each kind of day (weekday, saturday, sunday) imported.
