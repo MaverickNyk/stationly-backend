@@ -240,6 +240,36 @@ node dist/scripts/copyRailLearning.js --from-key <staging key> --to-key <target 
   a second run finding all the same (then deleted).
 
 
+### Kept for good (owner, 2026-12-30)
+
+Learned companies (`railStationOperators`) and destinations, slots and counts
+(`railStationReach`) no longer expire. Until 2026-12-30 each was dropped 35 days
+after it was last seen (`KEEP_DAYS = 35`), which would have emptied
+production's copy by itself about 35 days after the last copy, since production
+never learns. Now `KEEP_DAYS = Infinity` in both stores and `keptSince(now)` is
+the one place the cutoff is worked out; set a number there to bring expiry
+back. Same code on staging and production.
+
+What follows from it:
+- **Learning can stop.** Once a sweep finds almost nothing new, switch off
+  `nationalRail.learn` on staging and copy to production one last time. The plan
+  (2026-12-30): after the 2027-01-04 sweeps.
+- **A company or route that ends is not forgotten by itself.** Remove it by hand
+  in the staging record (delete the code from `ops`, or the station from `to`
+  and `n`, and set `updatedAt` to now so the companies index notices), then
+  copy again. A franchise change is the usual case. Servers drop it within
+  about 10 minutes, no restart: a fresh read replaces what a server holds,
+  and station search trusts the companies index over a server's older copy
+  (PR #211 review).
+- **"No direct trains" (`confident`)** still needs slots seen in the last 35
+  days (`RailStationReach.CONFIDENT_DAYS`): the slots are kept, the trust in
+  them lapses. With learning stopped, the app goes back to hinting a month or
+  so later instead of blocking a direct train that started since (PR #211
+  review).
+- **The timetable import's trust still lapses** 35 days after the last import
+  (`TIMETABLE_TRUST_DAYS` in `railStationReach.ts`): that is trust in a file
+  that may be out of date, not learned data. What the import wrote stays.
+
 ## Quick learning sweep (`learnRailNow.ts`)
 
 Learning from boards people watch, plus the round (about 9 hours at 600
@@ -260,12 +290,23 @@ node dist/scripts/learnRailNow.js --write --project <id>             # every sta
   daytime, and again on a Sunday for Sunday-only trains. It never decides
   "no direct trains": that comes only from the timetable.
 - Budget: with the Syncer's usual 800 an hour and the round's 600, the
-  default stays well inside the licence's 5,000. A refusal that is not the
-  spike arrest stops it; `--only-unknown` carries on.
+  default stays well inside the licence's 5,000. A refused key (401, 403) or
+  a quota refusal (a 429 that is not the spike arrest) stops it;
+  `--only-unknown` carries on. A server error (5xx) only skips that station:
+  GLT gets a 500 every time and stopped both December sweeps early. Five in a
+  row stop it (National Rail itself down). Skipped stations are listed at the end.
+- Firestore: a sweep reads about 5,000 documents at start (stations, the
+  companies index) and saves every 500 stations (was every 50, which rewrote
+  big stations dozens of times). A company seen within 3 days is not written
+  again, so a sweep the day after another writes much less.
 - Staging, 2026-12-26: 533 of 2,605 stations had companies after two
   holiday days. Sweeps are scheduled for Sunday 27 and Tuesday 29 December
   at 10:30 (`~/learn-sweeps.sh`, pid in `~/learn-sweeps.pid`, logs
-  `~/learnRailNow-<date>.log`). Production: run it once before the 10% step.
+  `~/learnRailNow-<date>.log`). Both stopped at GLT (see above). On 29
+  December 2,559 stations had companies; `~/learn-sweeps.sh` was rewritten
+  to sweep at 20:06 that evening, 30 Dec 10:30, Sunday 3 Jan 11:00 and
+  Monday 4 Jan 10:30 and 18:00 (logs `~/learnRailNow-<date>-<time>.log`).
+  Production: run it once before the 10% step.
 
 ## Refreshing the station list (`refreshRailStations.ts`)
 
@@ -339,10 +380,12 @@ gaps. National Rail's timetable fills them at once:
    Cross, St Pancras, Reading, Manchester Airport, Gatwick, Oxford, Birmingham
    New Street, Bicester Village): check them before `--write`.
 3. Do it on three days of an ordinary week: a weekday, a Saturday and a Sunday.
-   Until all three are in (within 35 days), the import only adds operators and
+   Until all three are in (within 35 days, `TIMETABLE_TRUST_DAYS`), the import
+   only adds operators and
    destinations; with all three, a station missing from where a station's
    trains go means no direct trains, and setup greys it out. That trust lapses
-   by itself 35 days after the last import, back to learning's rule. Top up
+   by itself 35 days after the last import, back to learning's rule (the
+   destinations it wrote stay: learned data is kept for good). Top up
    the bank holiday list once a year (it runs to the end of 2027).
 
 It refuses a file with fewer than 12,000 passenger trains per whole weekday
@@ -497,8 +540,11 @@ Learning, on top of the watched boards (2026-12-24):
   `RAIL_LEARN_CALLS_PER_HOUR` (default 600, capped at 3,000) on one plain
   board a station, every station in turn: about 9 hours for all 2,600 (most
   cost two calls), at a different time each day, so every time of day and
-  every weekday is seen over the weeks. Stations with a live board held are skipped. A refusal that is not
-  the spike arrest pauses it for 15 minutes. With the watched boards above
+  every weekday is seen over the weeks. Stations with a live board held are skipped. A refused key, a quota
+  refusal or five server errors in a row pause it for 15 minutes; one
+  station's server error only skips that station (`railFailure.ts`, shared
+  with the sweep: GLT gets a 500 every time, and until PR #211 the round asked
+  it every 15 minutes and never moved on). With the watched boards above
   (up to about 870 an hour for 4 stations), 600 keeps staging under 1,500.
 - Operators: one look two hours either side of now, at most once a day per
   station, only for stations whose settings are opened (2 calls).

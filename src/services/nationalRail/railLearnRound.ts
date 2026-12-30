@@ -4,6 +4,7 @@ import { FeatureFlagService } from '../featureFlagService';
 import { PredictionCache } from '../predictionCache';
 import { RailStationService } from '../railStationService';
 import { RailBoardService } from './railBoardService';
+import { afterFailure, isServerError } from './railFailure';
 import { RailStationOperators } from './railStationOperators';
 import { RailStationReach } from './railStationReach';
 import { RailSwitch } from './railSwitch';
@@ -21,7 +22,10 @@ import { RailSwitch } from './railSwitch';
  *    cost two calls), never a whole day, so each station is seen at a
  *    different time each day: over the weeks, at every time of day and on
  *    every day of the week, Sundays included;
- *  - a refusal that is not the gateway's spike arrest pauses the round.
+ *  - a refused key or quota, or several server errors in a row, pause the
+ *    round; one station's server error skips that station (railFailure.ts:
+ *    GLT gets a 500 every time, and the round asked it every 15 minutes and
+ *    never moved on, PR #211 review).
  *
  * The board is read for learning only: not stored, not served, not pushed.
  * Flag `nationalRail.learn` (server), off until turned on. Budget:
@@ -75,6 +79,8 @@ export class RailLearnRound {
     private static cursorRead = false;
     private static running = false;
     private static pausedUntil = 0;
+    /** Server errors in a row, across ticks: several mean National Rail is down. */
+    private static serverErrorsInRow = 0;
     private static savedAt = 0;
     static readonly SAVE_EVERY_MS = 10 * 60_000;
 
@@ -111,12 +117,16 @@ export class RailLearnRound {
                     RailStationReach.observe(station.id, board);
                     RailStationOperators.observe(station.id, board);
                     out.looked.push(station.id);
+                    this.serverErrorsInRow = 0;
                 } catch (e: any) {
                     const why = String(e?.message ?? e);
+                    this.serverErrorsInRow = isServerError(why) ? this.serverErrorsInRow + 1 : 0;
                     // The spike arrest, refused twice, is the gateway's busy
-                    // moment for everyone: this station is skipped, the round
-                    // goes on (OPERATIONS.md, "Quota").
-                    if (!e?.busy && /HTTP (401|403|429)|HTTP 5\d\d/.test(why)) {
+                    // moment for everyone, and one station's server error is
+                    // that station: either is skipped and the round goes on
+                    // (OPERATIONS.md, "Quota"; railFailure.ts).
+                    if (afterFailure(why, !!e?.busy, this.serverErrorsInRow) === 'stop') {
+                        this.serverErrorsInRow = 0;
                         this.pausedUntil = now + this.PAUSE_MS;
                         // This station again after the pause, not skipped until the
                         // next round, hours away (PR #208 review).
@@ -126,6 +136,7 @@ export class RailLearnRound {
                         out.calls += calls;
                         break;
                     }
+                    if (isServerError(why)) console.warn(`RAIL_LEARN: skipped ${station.crs}: ${why}`);
                 }
                 this.tokens -= Math.max(1, calls);
                 out.calls += calls;
@@ -163,6 +174,7 @@ export class RailLearnRound {
         this.cursorRead = false;
         this.running = false;
         this.pausedUntil = 0;
+        this.serverErrorsInRow = 0;
         this.savedAt = 0;
         if (this.timer) { clearInterval(this.timer); this.timer = null; }
     }
