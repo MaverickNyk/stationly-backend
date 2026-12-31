@@ -31,12 +31,12 @@ export class DataCacheService {
             await AuthMiddleware.initializeKeyRegistryListener();
             await SubscriptionService.initializeListener();
 
-            // 3. Load Metadata from local DB for immediate response
-            await this.loadFromLocal();
-
             const isProductionOrStaging = process.env.APP_ENV === 'production' || process.env.APP_ENV === 'staging';
             const isMasterInstance = process.env.NODE_APP_INSTANCE === undefined || process.env.NODE_APP_INSTANCE === '0';
             const shouldSync = isMasterInstance && isProductionOrStaging;
+
+            // 3. Load Metadata from local DB for immediate response
+            await this.loadFromLocal(isMasterInstance);
 
             if (shouldSync) {
                 this.syncs = true;
@@ -72,6 +72,12 @@ export class DataCacheService {
      * has succeeded (isReady is also true after a failed one, quota for one,
      * which leaves an old copy); another worker once ready, rereading the
      * syncing worker's SQLite first ([railDataFollows]). PR #214 review.
+     *
+     * Limit: another worker cannot tell whether the syncing worker's sync
+     * succeeded, so with several workers it answers from SQLite even after a
+     * failed sync. Staging and production run one worker (PM2 instances 1),
+     * where this cannot happen; give followers a shared marker before running
+     * more.
      */
     static railDataSynced(): boolean {
         return this.isReady && (!this.syncs || this.syncedOnce);
@@ -126,7 +132,8 @@ export class DataCacheService {
         timer.unref?.();
     }
 
-    private static async loadFromLocal() {
+    /** [writer]: this is the one worker that may write SQLite (instance 0, or the only process). */
+    private static async loadFromLocal(writer: boolean) {
         const localModes = await LocalDbService.all<{ raw_data: string }>('SELECT raw_data FROM modes');
         localModes.forEach(m => {
             const data = JSON.parse(m.raw_data) as TransportMode;
@@ -154,7 +161,9 @@ export class DataCacheService {
         // National Rail stations: their own table and index, never `stations`.
         const localRail = await LocalDbService.all<{ id: string, raw_data: string }>('SELECT id, raw_data FROM rail_stations');
         RailStationService.replaceAll(localRail.map(r => JSON.parse(r.raw_data)));
-        await RailDataReplica.dropLeftovers();
+        // Learning's leftover rows: housekeeping only (loadLocal skips them),
+        // so only the writing worker drops them, never several at once.
+        if (writer) await RailDataReplica.dropLeftovers();
         await RailDataReplica.loadLocal(true);
 
         // Line statuses are deliberately NOT loaded here: they are memory-only
