@@ -39,8 +39,13 @@ export function reachDocOf(data: any, now: number = Date.now()): ReachDoc {
     return { to, n, timetable: data?.timetable === true || timetableComplete(data?.tt, now) };
 }
 
-/** The furthest off a timetable's `tt.until` is believed: 200 days, a little over one timetable's run. */
-const MAX_UNTIL_MS = 200 * 86_400_000;
+/**
+ * The furthest off a timetable's `tt.until` is believed: 240 days, over the
+ * longer of the two runs (May to December is about 210 days, December to May
+ * about 155). Was 200, which cut a May load's trust a week short (2026-12-31).
+ */
+export const MAX_UNTIL_DAYS = 240;
+const MAX_UNTIL_MS = MAX_UNTIL_DAYS * 86_400_000;
 
 /**
  * Whether the timetable a record came from still stands at [now]: not past

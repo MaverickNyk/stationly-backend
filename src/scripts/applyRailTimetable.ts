@@ -7,6 +7,7 @@
  *
  *   node dist/scripts/applyRailTimetable.js --data <file>                                 # dry run: what it would write
  *   node dist/scripts/applyRailTimetable.js --data <file> --write --project <id> [--prod]
+ *   node dist/scripts/applyRailTimetable.js --which-project                               # the project this server's key is for
  *
  * What is there comes from the backend on this machine
  * (`GET /internal/rail-data`, --backend, default http://127.0.0.1:$PORT):
@@ -25,7 +26,9 @@
  *    trains in it has no company list), marked `deleted: true`, so every
  *    server's copy drops it. --keep-others keeps them.
  * Before writing, what was there is saved beside the data file
- * (`before-<project>-<time>.json`): putting it back is a --baseline-file away.
+ * (`before-<project>-<time>.json`): a record to check against or to put a
+ * station back by hand, not a one-step undo (to undo, apply the right data
+ * file; only the stations that differ are written).
  *
  * Refused: data that is not this kind, or past its `until`; a backend that is
  * not synced; data whose stations are not the server's; a production project
@@ -117,7 +120,8 @@ export function refusal(data: RailTimetableData, stations: string[], now: number
     return null;
 }
 
-async function fromBackend(): Promise<{ stations: string[]; there: Baseline }> {
+/** What the backend on this machine holds (loopback, the ingest secret): no Firestore read. */
+export async function fromBackend(): Promise<{ stations: string[]; there: Baseline }> {
     const url = `${(arg('backend') ?? `http://127.0.0.1:${process.env.PORT || 3000}`).replace(/\/$/, '')}/internal/rail-data`;
     const secret = process.env.LIVESTREAM_INGEST_SECRET;
     if (!secret) throw new Error('LIVESTREAM_INGEST_SECRET is not set: run this beside the backend, from its folder');
@@ -134,6 +138,8 @@ function keyProject(): string {
 
 async function main() {
     dotenv.config();
+    // The project this server's key is for, as the write checks it (.env's FIREBASE_KEY_PATH included): ops/rail-timetable.sh asks first.
+    if (has('which-project')) { console.log(keyProject()); return; }
     const file = arg('data');
     if (!file) { console.error('usage: applyRailTimetable.js --data <file> [--write --project <id>] [--prod] [--baseline-file <json>] [--keep-others]'); process.exit(2); }
     const data = JSON.parse(fs.readFileSync(path.resolve(file), 'utf8')) as RailTimetableData;
@@ -158,8 +164,14 @@ async function main() {
         const p = plans[name];
         console.log(`  ${name}: ${p.write.length} new or changed, ${p.same} the same, ${p.remove.length} ${has('keep-others') ? 'kept' : 'to remove'} (not in the timetable)`);
     }
-    // A few stations, for a person to check.
-    const sources = JSON.parse(fs.readFileSync(path.resolve(process.cwd(), 'src', 'data', 'nationalRail', 'stations.json'), 'utf8')).stations as RailStationSource[];
+    // The data's stations against the server's (refusal() stops a different list; this shows small gaps).
+    const serverSet = new Set(stations), dataIds = Object.keys(data.railStationReach);
+    const onlyServer = stations.filter(id => !(id in data.railStationReach)), onlyData = dataIds.filter(id => !serverSet.has(id));
+    console.log(`  stations: ${dataIds.length} in the data, ${stations.length} on the server; ${onlyServer.length} only on the server${onlyServer.length ? ` (${onlyServer.slice(0, 5).join(', ')})` : ''}, ${onlyData.length} only in the data${onlyData.length ? ` (${onlyData.slice(0, 5).join(', ')})` : ''}`);
+    // A few stations, for a person to check. The station list ships in src/,
+    // which production's deploy leaves out: then the check is skipped.
+    const list = path.resolve(process.cwd(), 'src', 'data', 'nationalRail', 'stations.json');
+    const sources = fs.existsSync(list) ? JSON.parse(fs.readFileSync(list, 'utf8')).stations as RailStationSource[] : [];
     const byCrs = new Map(buildRailStations(sources, null, Date.now()).docs.map(st => [st.crs, st.id]));
     for (const crs of ['KGX', 'CLJ', 'PAD', 'HOH', 'AVM', 'BBS']) {
         const id = byCrs.get(crs);

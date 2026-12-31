@@ -52,6 +52,8 @@ export interface RailTimetableData {
     until: number;
     file: string;
     counts: Record<string, number>;
+    /** What the timetable says about the station list itself (stationCheck): not written anywhere, read by the load script. */
+    stationCheck?: StationCheck;
     railStationOperators: Record<string, { ops: Record<string, number> }>;
     railStationReach: Record<string, { to: Record<string, number>; n: Record<string, number>; tt: Record<string, number> }>;
 }
@@ -65,6 +67,37 @@ function linesOf(file: string): AsyncIterable<string> {
     let input: NodeJS.ReadableStream = fs.createReadStream(file);
     if (file.endsWith('.gz')) input = input.pipe(zlib.createGunzip());
     return readline.createInterface({ input, crlfDelay: Infinity });
+}
+
+/** A place in the timetable with passengers and a station code that our list does not have, nor lists as not National Rail. */
+export interface NewStationCode { tiploc: string; crs: string; name: string; calls: number }
+export interface StationCheck {
+    /** Possibly new stations: a person decides (refreshRailStations.ts --add, or notNationalRail.json). */
+    newCodes: NewStationCode[];
+    /** Our stations with no trains in the dates read: closed for works, seasonal, or gone. Reported only. */
+    noTrains: Array<{ id: string; crs: string; name: string }>;
+}
+
+/** Where the not-National-Rail list lives (run from the repo, as for stations.json): the stops a person has judged are not ours. */
+export const NOT_RAIL_FILE = path.resolve(process.cwd(), 'src', 'data', 'nationalRail', 'notNationalRail.json');
+
+/** Ids (9100 + TIPLOC) a person has judged not National Rail. Throws when the list is missing: an empty one would report every Metro stop as new. */
+export function notRailIds(file = NOT_RAIL_FILE): Set<string> {
+    return new Set(Object.keys(JSON.parse(fs.readFileSync(file, 'utf8')).stops ?? {}));
+}
+
+/**
+ * Compares the timetable's stations with ours (owner, 2026-12-31: "it should
+ * update any new stations"; report and stop, a person decides). A new code is
+ * one with passenger calls in the dates read, not placed at any of our
+ * stations and not in [notRail].
+ */
+export function stationCheck(s: ScheduleRead, ours: Array<{ id: string; crs: string; shortName: string }>, notRail: Set<string>): StationCheck {
+    const newCodes = s.unmatched
+        .filter(([tpl]) => !notRail.has(`9100${tpl}`))
+        .map(([tpl, calls]) => ({ tiploc: tpl, crs: s.unmatchedInfo.get(tpl)?.crs ?? '', name: s.unmatchedInfo.get(tpl)?.name ?? tpl, calls }));
+    const noTrains = ours.filter(st => !s.read.operators.has(st.id)).map(st => ({ id: st.id, crs: st.crs, name: st.shortName }));
+    return { newCodes, noTrains };
 }
 
 /** Why [s] must not be applied, or null. */
@@ -129,9 +162,12 @@ async function main() {
         const top = [...(read.reach.get(id) ?? new Map<string, number>())].sort((a, b) => b[1] - a[1]).slice(0, 4).map(([to, k]) => `${name(to)} ${k}`).join(', ');
         console.log(`    ${crs} ${name(id)}: ${[...(read.operators.get(id) ?? [])].sort().join(' ') || 'no companies'}; ${read.reach.get(id)?.size ?? 0} direct; most a day: ${top || 'none'}`);
     }
-    const missing = RailStationService.all().filter(st => !read.operators.has(st.id)).map(st => `${st.crs} ${st.shortName}`);
+    const check = stationCheck(s, RailStationService.all().map(st => ({ id: st.id, crs: st.crs ?? '', shortName: st.shortName })), notRailIds());
+    const missing = check.noTrains.map(st => `${st.crs} ${st.name}`);
     console.log(`  ${missing.length} stations with no trains in these dates${missing.length ? `: ${missing.slice(0, 25).join(', ')}${missing.length > 25 ? ', ...' : ''}` : ''}`);
-    if (s.unmatched.length) console.log(`  public calls at stations not ours (most): ${s.unmatched.slice(0, 8).map(([t, n]) => `${t} ${n}`).join(', ')}`);
+    console.log(`  ${check.newCodes.length} possibly new stations (passengers, a station code, not in our list or notNationalRail.json)${check.newCodes.length ? ':' : ''}`);
+    for (const c of check.newCodes.slice(0, 40)) console.log(`    ${c.crs || '---'} ${c.name} (TIPLOC ${c.tiploc}, ${c.calls} calls)`);
+    if (check.newCodes.length > 40) console.log(`    ... and ${check.newCodes.length - 40} more`);
 
     const why = refusal(s, RailStationService.size());
     if (why) { console.error(`refused: ${why}. Nothing written.`); process.exit(1); }
@@ -139,6 +175,7 @@ async function main() {
     const records = recordsOf(s, RailStationService.all().map(st => st.id));
     const data: RailTimetableData = {
         kind: DATA_KIND, v: 1, madeAt: s.madeAt, builtAt: Date.now(), window: s.window, until: s.until, file: path.basename(file),
+        stationCheck: check,
         counts: {
             trains: read.journeys, days: read.days.length, links, stationsWithTrains: read.operators.size,
             operatorRecords: Object.keys(records.railStationOperators).length, reachRecords: Object.keys(records.railStationReach).length,

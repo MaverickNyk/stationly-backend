@@ -2,9 +2,15 @@
 
 Live National Rail departure boards beside the TfL ones: in the Android app
 (home board, train view, widget, screensaver), on the website
-(`/trains/<station>/`), and behind one master switch. Built from 2026-12-12 on
-`dev_national_rail_integration` in all three repos. **Nothing is committed and
-production is untouched**; it runs on staging.
+(`/trains/<station>/`), and behind one master switch. Built from 2026-12-12;
+merged and deployed to production with every rail flag off, so production
+users see nothing yet. Station companies and destinations come from Network
+Rail's full timetable (PR #214).
+
+**Twice a year (May and December): load the new timetable.** A reminder
+email tells support when; the steps are one command per environment,
+`ops/rail-timetable.sh staging` then `prod` (`OPERATIONS.md`, "Station
+companies and destinations").
 
 ## Where to read
 
@@ -13,7 +19,7 @@ production is untouched**; it runs on staging.
 | `HANDOVER.md` | **Start here**: every part, its files, state, settings, costs and traps (2026-12-26) |
 | `PROJECT_PLAN.md` | The tracker: every phase, task, exit check, result, finding and the dated log |
 | `CONTRACT.md` | The exact shapes: ids, endpoints, the payload, the filter rule, flags |
-| `OPERATIONS.md` | The switches, turning it off and on, what users see, going live, quota, what to watch |
+| `OPERATIONS.md` | The switches, turning it off and on, what users see, going live, quota, what to watch, loading the timetable and its reminder |
 | `../NATIONAL_RAIL_V2_PLAN.md` | Why, and the plan of record (2026-12-11) |
 | `../FEATURE_FLAGS.md` | The flag system and the three rail flags |
 | `../WEB_STATUS_API.md` | `GET /api/v1/web/rail/:crs`, the website's feed |
@@ -22,14 +28,15 @@ production is untouched**; it runs on staging.
 | StationlyUI `android/.../widget/CLAUDE.md` | The widget's rail rules |
 | StationlySyncer `docs/national-rail/README.md` | Pointer, plus the Syncer's rail files |
 
-## Status (2026-12-26)
+## Status (2026-12-31)
 
 | Part | State |
 |---|---|
 | Station list (2,611 stations, NaPTAN refresh 2026-12-26) | Done, on staging |
 | Selection (search, nearby 30 miles, companies, destinations) | Done, on staging |
 | Live boards (Syncer, LDBWS) | Done, on staging with the live key |
-| Learning (staging only) and the copy to production | Done, on staging; copy run by the owner |
+| Companies and destinations from the timetable (PR #214; learning removed) | Loaded on staging (until 15 May 2027); production loads with `ops/rail-timetable.sh prod` |
+| Timetable reminder email (production only) | Built; starts after production's first load |
 | App: board, train view, widget, screensaver, settings, banner | Done on Android and iOS staging builds |
 | Website pages, admin pages | Done; admin not deployed |
 | Production | Owner steps in `OPERATIONS.md` |
@@ -38,10 +45,10 @@ production is untouched**; it runs on staging.
 
 ```
 National Rail (Darwin, LDBWS on the Rail Data Marketplace)
-        │  every 30 s, only stations someone has saved (metadata/subscribed_stations)
+        │  every 2 min, backing off to 10 (30 when quiet), only stations someone has saved
         ▼
 Syncer  NationalRailLivePoller ─ LdbwsRestSource ─ NationalRailBoardTransform
-        │  change detection, heartbeat every 4 cycles, RailSwitch (the master switch)
+        │  change detection, phones refreshed at least every 15 min, RailSwitch (the master switch)
         ├─► FCM topic Station_9100…   trimmed under 3,800 bytes, "trimmed": true
         │        └─► Android: SyncPredictionsUseCase.syncRail → SQLite → home, widget, screensaver
         └─► backend POST /internal/station-updates  (dropped while switched off)

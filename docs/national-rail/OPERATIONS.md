@@ -176,9 +176,10 @@ In this order. Nothing here has been done in production.
    Its pacing is per backend worker (WidgetNudgeService): staging's several
    workers can nudge a phone up to once each per 10 minutes, production's one
    worker exactly once.
-   Before the first users, apply the timetable data file staging was
-   checked with (`applyRailTimetable.ts --write --project <id> --prod`,
-   "Station companies and destinations" below).
+   Before the first users, load the timetable staging was checked with:
+   `ops/rail-timetable.sh prod` ("Station companies and destinations"
+   below). It needs the backend deployed (step 3) and the stations seeded
+   (step 2), and it arms the reminder email.
    To try it on your own phone first: turn `nationalRail.enabled` on for the
    server only, then add your account to the app flags' users lists
    (`PUT /api/v1/admin/flags` with `users`, or `flagUsers.js add`; see
@@ -201,9 +202,128 @@ which was removed). The timetable is the plan, so diversions, specials and
 holiday changes do not get stored for good, and a station is complete from
 the first load.
 
-**Get the file.** raildata.org.uk, "NWR Schedule" (Network Rail, Open
-Government Licence 3): download the full extract
-`CIF_ALL_FULL_DAILY_toc-full.json.gz` (about 140 MB). Keep it zipped.
+### The quick way: one command per environment
+
+A reminder email tells support when to do this (below). Then, from your Mac:
+
+1. **Download** on raildata.org.uk: "NWR Schedule" (Network Rail, Open
+   Government Licence 3), Data files, the newest
+   `CIF_ALL_FULL_DAILY_toc-full.json.gz` (about 140 MB). Take one made on or
+   after the day the old timetable ends: the build reads the four weeks
+   after the extract was made, so an earlier file still holds the old
+   trains. Keep it zipped.
+2. **Put it in the folder** `nr-timetable` beside `stationly-backend`
+   (`RAIL_TIMETABLE_INBOX` to use another). The newest file there is used.
+3. **Staging:** in `stationly-backend`, run
+
+   ```
+   ops/rail-timetable.sh staging
+   ```
+
+   It compiles and builds the data on the Mac (step 1 below: no Firestore,
+   no National Rail calls), runs the station check, uploads the data file
+   (about 4 MB) to staging, shows the dry run, asks (`yes`), writes only the
+   changed stations, waits until the backend holds them (a second dry run
+   finds nothing), copies the server's before-copy back to
+   `data/rail-timetable/`, and remembers which data file it loaded
+   (`data/rail-timetable/applied-staging.json`).
+4. **Check the staging app:** station settings (companies) and "Where are
+   you going?" for a few big stations and one you know changed.
+5. **Production:** `ops/rail-timetable.sh prod`. It loads exactly the data
+   file staging was loaded with (checked by its SHA-256), with the same dry
+   run, question and wait. It refuses if a newer timetable file is waiting
+   in the folder than the one staging was loaded with, a production key that
+   is not production's, and a staging key that is (the project is read by
+   `applyRailTimetable.js --which-project`, the way the write reads it).
+
+Options: `--file <cif>` (staging: a file other than the newest), `--yes`
+(no question), `--ignore-new-stations` (load although the station check
+found possibly new stations). The ssh key and host come from
+`Env/<Staging|Prod>/ssh/connect.sh` beside the repo.
+
+**The station check** (staging, before anything is uploaded). The build
+lists places in the timetable that have passengers and a station code but
+are not one of our stations, leaving out the ones a person has already judged
+not National Rail (`src/data/nationalRail/notNationalRail.json`: Tyne and
+Wear Metro, Sheffield Supertram, the Underground's own platforms, Eurostar
+stations abroad, heritage lines). If any are left, the script lists them and
+stops. For each:
+
+- a real new National Rail station: add it to the station list
+  (`refreshRailStations.ts --naptan <file> --add <CRS> --write`), make the
+  Syncer's index (`makeRailCrsIndex.ts`), deploy the backend, run
+  `seedRailStations.ts --write` on staging and later production, and deploy
+  the Syncer (it asks National Rail by these codes);
+- not National Rail: add `"9100<TIPLOC>": "<why>"` to `notNationalRail.json`;
+- a platform of a station we have, under a code of its own: add it to
+  `CRS_ALIAS` (or `TIPLOC_ALIAS`) in `railSchedule.ts`, as Aberdare's second
+  platform (XCB, 2026-12-31; its trains also call at Aberdare's main code).
+
+Then run it again. It also lists our stations with no trains in the dates
+read (closed for works, seasonal, gone): reported only. A station that has
+really closed stays in the list until a person takes it out
+(`refreshRailStations.ts --remove-gone`), because people may have it saved.
+
+The 2026-12-22 extract's check, recorded: 59 codes, of which 58 not National
+Rail (added to the list) and XCB, Aberdare's second platform (now mapped to
+Aberdare; nothing in the data changed, as those trains also call at ABA's main code).
+
+### The reminder email
+
+`services/nationalRail/railTimetableReminder.ts`. Production's backend
+(`APP_ENV=production`; `RAIL_TIMETABLE_REMINDER=off` stops it, `=on` turns
+it on elsewhere) emails `RAIL_TIMETABLE_REMINDER_TO`, by default
+support@stationly.co.uk, through Resend: first 21 days before the timetable's
+`until` at 09:00 London, then every 7 days (14 and 7 days before, the day
+itself, then weekly) until a newer timetable is loaded on production, which
+moves `until`. The email has the steps above. For the December 2026
+timetable (until Saturday 15 May 2027): 24 April, 1 and 8 May, 15 May, then
+weekly.
+
+Cost: `until` comes from the copy in memory, so the hourly check (leader
+worker) reads nothing; when an email is due, one read and one write of
+`app_config/rail_timetable_reminder` claim it, so no two servers or workers
+both send it. A failed send gives the claim back and is tried the next hour.
+
+By hand, on a server: `node dist/scripts/railTimetableReminder.js` (when the
+next email goes, what it says) and `--send-test [--to <address>]` (sends it
+now with "[Test]", no claim, the schedule unchanged).
+
+It needs production to hold a timetable (its first `ops/rail-timetable.sh
+prod`); before that it has no date and sends nothing. Staging was sent one
+test on 2026-12-31.
+
+### When something goes wrong
+
+The command stops at the first problem and says what it was. Nothing is
+written before the `yes`.
+
+| What it says | What it means | What to do |
+|---|---|---|
+| `no CIF_ALL_FULL_DAILY_toc-full*.json.gz in ...` | the folder is empty | download the file into `nr-timetable` |
+| `the file is not a whole .gz` | the download was cut short | download it again |
+| `the build refused this file` | not a full extract, or too little of it read (the build says which) | download the newest full extract again |
+| exits with code 3, lists possibly new stations | the timetable has codes our list does not | decide each one ("The station check" above), then run again |
+| `the server's backend has no timetable scripts` | that server runs a backend from before PR #214 | deploy the backend first |
+| `the ... server's key is for '...'` | the key does not match the environment named | check `Env/<Staging\|Prod>` and the server's `FIREBASE_KEY_PATH` |
+| `refused: the server holds no rail stations` | `railStations` not seeded there | `seedRailStations.ts --write --project <id>` (and `--prod`) first |
+| `refused: ... not the server's ...: a different station list` | the data was built against another station list | seed the same station list on that server, or rebuild from this repo |
+| `refused: this timetable stood until ...` | the data file is past its date | build from a newer download |
+| `... newer than the file staging was loaded with` (prod) | a newer download is waiting | run `ops/rail-timetable.sh staging` first |
+| `... changed since staging was loaded` / `is gone` (prod) | the data file staging used was edited or deleted | run staging again |
+| `the backend does not hold it all yet after 10 minutes` | the writes are done; the servers are slow to pick them up | run the dry run again later; it should say 0 |
+
+**Undoing a load.** The writes only ever make the stored records match a
+data file, so the way back is to apply the right one: rebuild from the file
+you meant (or keep the previous `rail-timetable-<date>.json` in
+`data/rail-timetable/`, while it is still in date) and run the command
+again. Only the stations that differ are written. The `before-` copy on the
+Mac shows exactly what each station held, for checking or for putting one
+back by hand.
+
+### The two steps the command runs
+
+**Get the file.** As above: `CIF_ALL_FULL_DAILY_toc-full.json.gz`. Keep it zipped.
 
 **Step 1, build** (anywhere; no Firestore, no National Rail calls, about 30 s and 750 MB):
 
@@ -226,6 +346,10 @@ the stations with no trains and the codes it could not place: check them.
 It refuses an extract that is not a full one, under 90% of dates read, too
 few trains, under 90% of stations found or under 90% of divides and joins matched.
 
+**Production's deploy** copies `dist/` but not `src/` and clears the
+server's `data/` folder (except SQLite) each time: the command uploads the
+data file just before applying, and copies the before-copy back to the Mac.
+
 **Step 2, apply** (on the server, beside its backend):
 
 ```
@@ -239,8 +363,11 @@ Firestore. Only stations whose companies, destinations, trains a day or
 `until` changed are written, each whole; stations the timetable does not
 have are marked `deleted: true`. Servers pick it up within minutes, no
 restart. Before writing it saves what was there beside the data file
-(`before-<project>-<time>.json`); `--baseline-file` with that file puts it
-back. Refused: old or foreign data, a backend not synced, data for another
+(`before-<project>-<time>.json`): a record of the old records, to check
+against or to put a station back by hand. It is not a one-step undo (see
+"When something goes wrong"). `--baseline-file <json>` compares against a
+saved copy instead of the backend's memory (a dry run away from the
+server); it writes nothing back by itself. Refused: old or foreign data, a backend not synced, data for another
 station list, `--project` not the key's own, production without `--prod`.
 Writes are batched by size (`BATCH_FIELDS`), since big stations hold
 hundreds of fields.
@@ -248,13 +375,18 @@ hundreds of fields.
 **Staging, then production.** Apply on staging, check the app, then apply
 the same data file on production (owner): production gets exactly what
 staging was checked with, and nothing reads staging's database to copy it.
-The first apply over learned records rewrites every station (about 5,200
-writes, inside the free plan's 20,000 a day); after that only changes.
+The first apply, over learned records or an empty project, writes every
+station (about 5,200 writes, inside the free plan's 20,000 a day); after
+that only changes. Production's first apply also arms the reminder email:
+until production holds a timetable there is no `until` to remind about.
 
-**When.** At each timetable change (May and December) and ideally monthly
-for short-term changes. Past `until`, if no new timetable is applied, the
-data stays and is still offered, but "no direct trains" is no longer said:
-the app goes back to hinting.
+**When.** At each timetable change (May and December; the reminder email
+says when) and, if wanted, monthly for short-term changes. Past `until`, if
+no new timetable is applied, the data stays and is still offered, but "no
+direct trains" is no longer said: the app goes back to hinting. `until` is at
+most 235 days after the extract and trusted at most 240 days ahead: May to
+December runs about 210 days (it was 200, which would have cut a May load's
+trust a week short).
 
 **How every server holds it** (`railDataReplica.ts`): like TfL's reference
 data. The syncing worker reads only records changed since its checkpoint
@@ -325,9 +457,10 @@ owner's to approve; nothing here has been done in production.
    `NATIONALRAIL_MIN_VERSION_ANDROID` / `_IOS` set to the builds being
    submitted, then the Syncer. Old apps see nothing different: every rail
    gate is closed and they send no account.
-2. The timetable applied in production ("Station companies and
-   destinations"), so setup's suggestions and company lists are complete on
-   launch day.
+2. The timetable loaded in production with `ops/rail-timetable.sh prod`
+   ("Station companies and destinations"), so setup's suggestions and
+   company lists are complete on launch day, and the reminder email has its
+   date.
 3. Your own phone and the testers': `nationalRail.enabled` on for the server
    only, then your accounts added to `nationalRail.enabled`, `nationalRail.mode`
    and `nationalRail.banner` (admin console, Flags, "Before everyone"). The

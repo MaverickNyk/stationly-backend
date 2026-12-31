@@ -95,7 +95,7 @@ decisions behind it. Exact shapes are in `docs/national-rail/CONTRACT.md`.
   board; the timetable gives all six companies.
 - **`confident`:** "no direct trains" is said only while the timetable a
   record came from stands (`tt.until`, the next timetable change, at most
-  200 days off) or the record has `timetable: true` (by hand). Otherwise the
+  240 days off) or the record has `timetable: true` (by hand). Otherwise the
   app hints and never blocks.
 - **Why not learned any more (owner, 2026-12-31):** learning from live boards
   (a background round, sweeps, a look either side of now) took weeks, cost
@@ -129,7 +129,23 @@ decisions behind it. Exact shapes are in `docs/national-rail/CONTRACT.md`.
   stops no one boards at are kept only to follow a divide or join (the
   sleepers at Edinburgh), and add no company; each date is a whole day, a
   holiday or an edge (`WHOLE_DAY_SHARE`, `USUAL_SHARE`), so a Sunday-only
-  train is not missed and holidays add places but no counts.
+  train is not missed and holidays add places but no counts. A platform
+  filed under a code of its own counts as its station (`CRS_ALIAS`,
+  `TIPLOC_ALIAS`: Elizabeth line, HS1, Worcestershire Parkway, Aberdare's
+  second platform). Places with passengers that are not ours are listed
+  (`unmatched`) for the build's station check, which leaves out
+  `src/data/nationalRail/notNationalRail.json`.
+
+### `railTimetableReminder.ts`: when to load the next timetable
+- **What:** production's backend emails support 21 days before the
+  timetable's `until` (09:00 London), then weekly until a newer one is
+  loaded (docs/national-rail/OPERATIONS.md, "The reminder email").
+- **Decisions:** production only (`APP_ENV`, `RAIL_TIMETABLE_REMINDER`);
+  `until` from the copy in memory, so a check reads nothing; one read and
+  one write of `app_config/rail_timetable_reminder` claim each email, so no
+  two servers send it; a failed send is tried again the next hour. It
+  starts once production holds a timetable (the first
+  `ops/rail-timetable.sh prod`); before that there is no date.
 
 ### `railOperators.data.ts`: the companies list
 - **What:** code, name, livery colour, logo file and size, and `compact` (can
@@ -170,7 +186,9 @@ decisions behind it. Exact shapes are in `docs/national-rail/CONTRACT.md`.
 | `refreshRailStations.ts` | Compares the list with NaPTAN | Additions by `--add` only; codes reported, never taken |
 | `makeRailCrsIndex.ts` | The Syncer's code list | Same builder as the seed; a test fails if the Syncer's copy drifts |
 | `buildRailTimetable.ts` | Network Rail's full timetable to one data file | No Firestore, no National Rail calls |
-| `applyRailTimetable.ts` | That file to one project, changes only | Dry run by default; reads what is there from the backend's memory; `--prod` for production |
+| `applyRailTimetable.ts` | That file to one project, changes only | Dry run by default; reads what is there from the backend's memory; `--prod` for production; `--which-project` names the key's project |
+| `ops/rail-timetable.sh` (repo root) | Both steps from the Mac, `staging` then `prod` | Station check, dry run, asks, waits; production gets the file staging was loaded with |
+| `railTimetableReminder.ts` | The reminder by hand | Status, or `--send-test` |
 | `exportWebRailStations.ts` | Website station facts | Writes into StationlyUI `web/` |
 | `railSwitch.ts`, `flagUsers.ts` | Flags from a terminal | `--project` must match the key's project |
 | `deriveNationalRailCorridors.ts`, `seedNationalRailMode.ts` | The July 2026 attempt (corridors as lines) | Superseded; kept for the research. The corridor method fragmented in London. The July station seeder (`seedNationalRailStations.ts`) is removed: it wrote TfL-shaped docs to whatever project its key named, with no project check (PR #208 review). `seedRailStations.ts --cleanup-july` removes what it wrote. |
@@ -178,5 +196,5 @@ decisions behind it. Exact shapes are in `docs/national-rail/CONTRACT.md`.
 ## Tests
 
 `src/tests/nationalRail.test.ts` (83 tests), `railSwitch.test.ts`,
-`railSchedule.test.ts`, `railTimetable.test.ts`, `webRail.test.ts`,
+`railSchedule.test.ts`, `railTimetable.test.ts`, `railTimetableReminder.test.ts`, `webRail.test.ts`,
 `featureFlags.test.ts`. Run all with `npm test`.

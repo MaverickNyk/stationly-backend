@@ -14,6 +14,7 @@ import { FeatureFlagService } from './services/featureFlagService';
 import { DirectionSignService } from './services/directionSignService';
 import { RouteRefreshService } from './services/routeRefreshService';
 import { isLeaderWorker } from './admin/adminMirror';
+import { RailTimetableReminder } from './services/nationalRail/railTimetableReminder';
 import { NotificationPolicyService } from './services/notificationPolicyService';
 import { RailBannerService } from './services/railBannerService';
 import { LineController } from './controllers/lineController';
@@ -691,6 +692,8 @@ server.listen(port, () => {
     DirectionSignService.start(isLeaderWorker());
     // Rebuild stale bus routes from TfL (leader only). See RouteRefreshService.
     RouteRefreshService.start(isLeaderWorker());
+    // Emails support when the National Rail timetable needs loading again (production only).
+    RailTimetableReminder.start(isLeaderWorker());
     AdminDataService.startHourlySync();
     // Receipts: record when they went live here (first start only), and
     // retry the ones that failed to send (leader worker, hourly).

@@ -5,8 +5,9 @@
  */
 import assert from 'assert';
 import { readSchedule, windowFrom, pickPlan, runsOn, stationOf, Plan } from '../services/nationalRail/railSchedule';
-import { timetableComplete } from '../services/nationalRail/railStationReach';
-import { recordsOf, refusal as buildRefusal, DATA_KIND, RailTimetableData } from '../scripts/buildRailTimetable';
+import { timetableComplete, MAX_UNTIL_DAYS } from '../services/nationalRail/railStationReach';
+import { CRS_ALIAS, MAX_UNTIL_AFTER_EXTRACT_DAYS } from '../services/nationalRail/railSchedule';
+import { recordsOf, refusal as buildRefusal, DATA_KIND, RailTimetableData, stationCheck, notRailIds } from '../scripts/buildRailTimetable';
 import { planFor, shapeOf, refusal as applyRefusal, batchesOf, BATCH_FIELDS } from '../scripts/applyRailTimetable';
 
 let passed = 0, failed = 0;
@@ -192,6 +193,37 @@ test('trust: a full timetable stands until its own date, and not past it', () =>
     assert.strictEqual(timetableComplete({ weekday: now, saturday: now, sunday: now }, now), false, 'a learned or Darwin-era record without a date: hinting only');
     assert.strictEqual(timetableComplete({ until: 'soon' }, now), false);
     assert.strictEqual(timetableComplete(undefined, now), false);
+});
+
+test('a May load is trusted until December: about 210 days fit under the caps (2026-12-31)', () => {
+    const now = Date.parse('2027-05-17T12:00:00Z');
+    assert.ok(MAX_UNTIL_AFTER_EXTRACT_DAYS >= 215 && MAX_UNTIL_AFTER_EXTRACT_DAYS < MAX_UNTIL_DAYS, 'end date inside the trust');
+    assert.strictEqual(timetableComplete({ until: Date.parse('2027-12-11T12:00:00Z') }, now), true, 'May to December');
+    assert.strictEqual(timetableComplete({ until: now + (MAX_UNTIL_DAYS + 1) * DAY }, now), false);
+});
+
+test("Aberdare's second platform is Aberdare, not a new station", () => {
+    assert.strictEqual(CRS_ALIAS.XCB, 'ABA');
+    assert.strictEqual(stationOf(k => (k === 'ABA' ? '9100ABDARE' : undefined), 'ABDARAR', 'XCB'), '9100ABDARE');
+});
+
+test('station check: new codes a person must look at, known non-rail stops left out, stations with no trains listed', () => {
+    const s: any = {
+        unmatched: [['METROX', 600], ['NEWSTN', 40]],
+        unmatchedInfo: new Map([['METROX', { crs: 'MXX', name: 'METRO X' }], ['NEWSTN', { crs: 'NWS', name: 'NEW STATION' }]]),
+        read: { operators: new Map([['9100AAA', new Set(['GW'])]]) },
+    };
+    const ours = [{ id: '9100AAA', crs: 'AAA', shortName: 'Aa' }, { id: '9100BBB', crs: 'BBB', shortName: 'Bb' }];
+    const check = stationCheck(s, ours, new Set(['9100METROX']));
+    assert.deepStrictEqual(check.newCodes, [{ tiploc: 'NEWSTN', crs: 'NWS', name: 'NEW STATION', calls: 40 }]);
+    assert.deepStrictEqual(check.noTrains, [{ id: '9100BBB', crs: 'BBB', name: 'Bb' }]);
+});
+
+test("the not-National-Rail list holds the timetable's Metro, tram, Underground and Eurostar stops, and a missing list fails loudly", () => {
+    const ids = notRailIds();
+    for (const id of ['9100SGOS', '9100SHEFCAT', '9100TRNHMGN', '9100PARISND', '9100GTHLAND', '9100AIRP']) assert.ok(ids.has(id), id);
+    assert.ok(!ids.has('9100ABDARAR'), "Aberdare's platform is ours, not listed");
+    assert.throws(() => notRailIds('/nonexistent/notNationalRail.json'));
 });
 
 Promise.all(pending).then(() => {

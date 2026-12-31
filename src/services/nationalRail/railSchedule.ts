@@ -63,7 +63,12 @@ const DAY_MS = 86_400_000;
 export const CRS_ALIAS: Readonly<Record<string, string>> = {
     PDX: 'PAD', LSX: 'LST', SPX: 'STP', EBF: 'EBD', SDI: 'SFA',
     XHZ: 'HHY', XIC: 'CNN', ZEL: 'EPH', ZUM: 'UPM',
+    // Aberdare's second platform: its trains also call at Aberdare's main code, so
+    // nothing was missed, but unmapped it showed as a possibly new station (2026-12-31).
+    XCB: 'ABA',
 };
+/** The latest `until` after the extract: under railStationReach's 240-day trust, over May to December (about 210 days). */
+export const MAX_UNTIL_AFTER_EXTRACT_DAYS = 235;
 /** Locations with no station code that are a station's platforms: Worcestershire Parkway's high level. */
 export const TIPLOC_ALIAS: Readonly<Record<string, string>> = { WORCPHL: 'WOP' };
 
@@ -92,13 +97,16 @@ export interface ScheduleRead {
     /**
      * Until when what was read stands: the date most permanent plans end, the
      * next timetable change (the Saturday before it), at noon UTC. Between
-     * 35 and 200 days after the extract; 90 days if no such date is found.
+     * 35 and 235 days after the extract (inside railStationReach's 240-day
+     * trust, May to December being about 210); 90 days if no such date is found.
      */
     until: number;
     /** Timing locations in the extract, and those with a station code. */
     locations: { all: number; withCode: number };
     /** Public calls at a location with a station code that is not one of ours, by location: most first. */
     unmatched: Array<[string, number]>;
+    /** Station code and timetable name of each [unmatched] location, for the station check. */
+    unmatchedInfo: Map<string, { crs: string; name: string }>;
     /** Trains read whole (plans kept on at least one date). */
     trains: number;
 }
@@ -162,6 +170,7 @@ export async function readSchedule(
     let window: string[] = opts.window ?? [];
     let first = '', last = '';
     const crsOf = new Map<string, string>();
+    const nameOf = new Map<string, string>();
     let locations = 0;
     const assocs: Assoc[] = [];
     const assocAt = new Set<string>();
@@ -222,7 +231,11 @@ export async function readSchedule(
         } else if (line.startsWith('{"TiplocV1"')) {
             const t = JSON.parse(line).TiplocV1;
             locations++;
-            if (typeof t.crs_code === 'string' && /^[A-Z]{3}$/.test(t.crs_code)) crsOf.set(t.tiploc_code, t.crs_code);
+            if (typeof t.crs_code === 'string' && /^[A-Z]{3}$/.test(t.crs_code)) {
+                crsOf.set(t.tiploc_code, t.crs_code);
+                const name = t.tps_description ?? t.description;
+                if (typeof name === 'string' && name) nameOf.set(t.tiploc_code, name);
+            }
         } else if (line.startsWith('{"JsonTimetableV1"')) {
             const h = JSON.parse(line).JsonTimetableV1;
             madeAt = Number(h.timestamp) * 1000 || 0;
@@ -265,11 +278,12 @@ export async function readSchedule(
     const made = madeAt || Date.now();
     const top = [...ends].sort((x, y) => y[1] - x[1] || x[0].localeCompare(y[0]))[0]?.[0];
     const noon = (d: string) => Date.parse(`${d}T12:00:00Z`);
-    const until = top ? Math.min(Math.max(noon(top), made + 35 * DAY_MS), made + 200 * DAY_MS) : made + 90 * DAY_MS;
+    const until = top ? Math.min(Math.max(noon(top), made + 35 * DAY_MS), made + MAX_UNTIL_AFTER_EXTRACT_DAYS * DAY_MS) : made + 90 * DAY_MS;
     return {
         read, madeAt, type, window, until,
         locations: { all: locations, withCode: crsOf.size },
         unmatched: [...unmatched].sort((x, y) => y[1] - x[1]),
+        unmatchedInfo: new Map([...unmatched.keys()].map(t => [t, { crs: crsOf.get(t) ?? '', name: nameOf.get(t) ?? t }])),
         trains,
     };
 }
