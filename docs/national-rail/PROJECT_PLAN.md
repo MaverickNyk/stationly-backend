@@ -1728,7 +1728,7 @@ version floor or `isRailId`, and no rail text reaches a TfL-only account.
   journeys (14), `nationalRail.test.ts` 83 (learning tests removed, read
   tests rewritten); full `npm test` passes.
 
-### 2026-12-31: stations only TfL's own trains call at, hidden (staging, uncommitted)
+### 2026-12-31: stations only TfL's own trains call at, hidden (staging, PR #215)
 
 - **Why (owner):** Overground and Elizabeth line are their own modes, so a
   National Rail board at a station only their trains call at repeats a TfL
@@ -1771,6 +1771,10 @@ version floor or `isRailId`, and no rail text reaches a TfL-only account.
   "rail index endpoint: stations only TfL trains call at are left out" (the
   controller with TfL stops and companies held; fails with the filter off),
   and the search option shape test; full `npm test` passes.
+- **PR #215 review:** text search also left them out after its limit of 50,
+  so broad London searches ("park", "road", "hill" from Hackney) lost rail
+  stations past rank 50; now left out first, as nearby. Each station's
+  companies are read once per station list rebuild.
 - **Second review:** callers traced in every repo. Only the app's National
   Rail picker and banner use these answers: the admin health probe searches
   TfL, and neither the Syncer nor the website reads them. A station picked

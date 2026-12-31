@@ -173,9 +173,10 @@ In this order. Nothing here has been done in production.
    is. `nationalRail.walkTime` stays off. `widget.nudge` (server, and
    `FLAG_WIDGET_NUDGE=true` in the env, as on staging) only after its cost has
    been watched on staging (`/internal/stream-stats`, `widgetNudge`).
-   Its pacing is per backend worker (WidgetNudgeService): staging's several
-   workers can nudge a phone up to once each per 10 minutes, production's one
-   worker exactly once.
+   Its pacing is per backend worker (WidgetNudgeService): with one worker a
+   phone is nudged at most once per 10 minutes, and each extra worker could
+   add one more. Staging runs one (checked 2026-12-31); production's deploy
+   starts one (`pm2 start ... -i 1`), not checked on the server.
    Before the first users, load the timetable staging was checked with:
    `ops/rail-timetable.sh prod` ("Station companies and destinations"
    below). It needs the backend deployed (step 3) and the stations seeded

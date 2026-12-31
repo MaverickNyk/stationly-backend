@@ -230,6 +230,20 @@ test('TfL only: a station whose only trains are one TfL company is left to its T
     }
     assert.ok(NationalRailSelection.search({ searchKey: 'Paddington' }, tmAll, extras).some(o => o.id === '9100PADTON'), 'Paddington stays');
     assert.ok(NationalRailSelection.search({ searchKey: 'Hackney' }, tmAll).some(o => o.id === '9100HACKNYC'), 'companies not given: kept');
+    // Text search leaves them out before its limit of 50 too (PR #215 review):
+    // fifty nearer Overground-only "Park" stations never push a rail one off.
+    const parks = Array.from({ length: 50 }, (_, i) => station({
+        id: `9100PARK${i}`, crs: `P${String(i).padStart(2, '0')}`, shortName: `Park ${i}`,
+        lat: 51.547 + i * 1e-4, lon: -0.056, tflTwinIds: [`910GPARK${i}`] }));
+    const railPark = station({ id: '9100RAILPK', crs: 'RPK', shortName: 'Park Rail', lat: 51.75, lon: -0.30 });
+    RailStationService.replaceAll([...FIXTURE, ...parks, railPark]);
+    const parkModes = (id: string) => (id.startsWith('910GPARK') ? ['overground'] : []);
+    const parkOps = (id: string) => (id.startsWith('9100PARK') ? ['LO'] : id === '9100RAILPK' ? ['GN'] : []);
+    const found = NationalRailSelection.search({ searchKey: 'park', lat: 51.547, lon: -0.056 }, parkModes, { operatorsOf: parkOps }).map(o => o.id);
+    assert.deepStrictEqual(found, ['9100RAILPK'], 'the rail station, though fifty hidden ones are nearer');
+    const asDest = NationalRailSelection.search({ searchKey: 'park', from: '9100PADTON' }, parkModes, { operatorsOf: parkOps });
+    assert.strictEqual(asDest.length, NationalRailSelection.SEARCH_LIMIT, 'destinations: all kept, still at most 50');
+    RailStationService.replaceAll([...FIXTURE, { ...hackney, lat: 51.547, lon: -0.056 }]);
     // The station list leaves them out when the pairs say so, and is rebuilt when that changes.
     const plain = RailStationService.index({ key: 'a', of: () => undefined });
     assert.ok(plain.stations.some(r => r[0] === '9100HACKNYC'));

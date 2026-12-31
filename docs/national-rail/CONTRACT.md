@@ -128,9 +128,9 @@ not known yet (no timetable loaded) or with no TfL twin in that mode.
 
 **Now (the app in review cannot change): hidden.** These stations are:
 - left out of picking a station: `/stations/search?mode=national-rail` with a
-  `searchKey` and no `from`, and nearby (lat/lon, no `searchKey`), before
-  nearby's limit of 50, so the list stays full (around Hackney 29 of the 50
-  nearest are Overground only);
+  `searchKey` and no `from`, and nearby (lat/lon, no `searchKey`), both
+  before their limit of 50, so the list stays full (around Hackney 29 of the
+  50 nearest are Overground only; "park" and "road" match dozens of them);
 - left out of `/stations/rail-index` (§3.8), so of the banner's "near you";
 - kept as destinations: a search with `from=9100…` ("Where are you going?")
   still returns them, because a rail board elsewhere shows their trains

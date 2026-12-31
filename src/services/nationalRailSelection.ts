@@ -163,6 +163,9 @@ export class NationalRailSelection {
         return [...modes].every(m => twin.has(m)) ? [...modes].sort() : null;
     }
 
+    /** The most results a text search gives (CONTRACT §3.2). */
+    static readonly SEARCH_LIMIT = 50;
+
     /** Whether picking a station leaves [s] to its TfL boards ([onlyTflModes]), from the companies in [extras]. */
     private static leftToTfl(s: RailStation, twinModes: TwinModes, extras: RowExtras): boolean {
         return !!s.tflOnly || (!!extras.operatorsOf && this.onlyTflModes(s, extras.operatorsOf(s.id), twinModes) !== null);
@@ -283,11 +286,16 @@ export class NationalRailSelection {
             const sizeOf = (st: RailStation) => this.junctionSize(
                 extras.operatorsOf?.(st.id) ?? [], this.alsoHere(st, twinModes, extras.modesNear),
                 this.badges(st), extras.reachSizeOf?.(st.id), st.crs);
-            const found = RailStationService.search(key, lat, lon, 50, sizeOf);
             // Picking a station: not one only TfL's own trains call at (the TfL
-            // board is the one to add). Destinations keep them.
-            return (from ? found : found.filter(s => !this.leftToTfl(s, twinModes, extras)))
-                .map(s => this.toOption(s, twinModes, extras));
+            // board is the one to add), left out before the limit of 50 so a
+            // broad London search ("park", "road") still fills it with rail
+            // stations (PR #215 review). Destinations keep them.
+            const found = from
+                ? RailStationService.search(key, lat, lon, this.SEARCH_LIMIT, sizeOf)
+                : RailStationService.search(key, lat, lon, Number.MAX_SAFE_INTEGER, sizeOf)
+                    .filter(s => !this.leftToTfl(s, twinModes, extras))
+                    .slice(0, this.SEARCH_LIMIT);
+            return found.map(s => this.toOption(s, twinModes, extras));
         }
         if (Number.isFinite(lat) && Number.isFinite(lon)) {
             // Left out before the limit, so east London still gets its full list.

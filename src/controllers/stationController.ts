@@ -103,11 +103,13 @@ function railIndexTwins(): RailIndexTwins | undefined {
         // Left out BEFORE pairing, so a stop at such a station can still pair with
         // another within 500 m. Every worker holds the same records, so the
         // same list (one ETag).
-        const map = interchange.twinIds(RailStationService.all().filter(s => hasOwnRailCompany(RailStationOperators.of(s.id))));
-        // Left out of the list altogether, from the same companies as the pairs.
-        const tflOnly = new Set(RailStationService.all()
-            .filter(s => NationalRailSelection.onlyTflModes(s, RailStationOperators.of(s.id), twinModes) !== null)
-            .map(s => s.id));
+        // Each station's companies read once, for the pairs and for the
+        // stations left out of the list altogether.
+        const withOps = RailStationService.all().map(s => ({ s, ops: RailStationOperators.of(s.id) }));
+        const map = interchange.twinIds(withOps.filter(x => hasOwnRailCompany(x.ops)).map(x => x.s));
+        const tflOnly = new Set(withOps
+            .filter(x => NationalRailSelection.onlyTflModes(x.s, x.ops, twinModes) !== null)
+            .map(x => x.s.id));
         railTwinsMemo = { key, map, tflOnly };
     }
     const memo = railTwinsMemo;
