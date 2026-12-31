@@ -325,6 +325,15 @@ Options weighed:
 | B. One merged "Trains" board at shared stations | Best end state, needs station grouping reworked. Later |
 | C. Both boards, NR shows everything, TfL-only stations redirect | **Chosen for v1** |
 
+**Update 2026-12-31 (owner).** "Only TfL trains call" is worked out from each
+station's companies in Network Rail's timetable (not a stored flag, not daily
+Darwin): 85 stations (67 Overground only, 17 Elizabeth line only, Whitechapel
+with both). The redirect card opens out of sight in the app in review, so for
+now these stations are **hidden** from National Rail station search, nearby
+and the banner (still destinations, still found under their TfL mode), and
+`tflOnly` is not sent. The redirect comes back with the next app release.
+`docs/national-rail/CONTRACT.md` §3.2a.
+
 ## 9. Architecture: a separate provider behind shared contracts
 
 Decided 2026-12-11. Neither surgical injection into the TfL station model (July's

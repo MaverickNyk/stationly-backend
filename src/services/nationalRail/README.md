@@ -15,16 +15,16 @@ decisions behind it. Exact shapes are in `docs/national-rail/CONTRACT.md`.
 2. **Never an empty board.** With nothing to show the answer is 503 or
    "unavailable", because an empty board claims "no trains".
 3. **Show what usually runs, not what runs right now** (owner, 2026-12-24/25).
-   Station setup offers every company and destination a station has, learned
-   over weeks or read from the timetable, so setting up at midnight or on
+   Station setup offers every company and destination a station has, read
+   from Network Rail's full timetable, so setting up at midnight or on
    Christmas Day still works.
 4. **Pure where possible.** Transforms, rules and pairing take data in and
    give data out (no clock, no I/O), so the tests drive them with fixtures.
-5. **Firestore is never on a request path in production.** Reference data is
+5. **Firestore is never on a request path.** Reference data is
    held like TfL's (Firestore master, SQLite and memory copies,
    `docs/DATA_CACHE_ARCHITECTURE.md`).
 6. **Behind flags.** `nationalRail.enabled` (master), `.mode`, `.banner`,
-   `.learn`, `.web`, `.walkTime`, plus the version floor
+   `.web`, `.walkTime`, plus the version floor
    (`../nationalRailGate.ts`).
 
 ## Modules in this folder
@@ -50,8 +50,6 @@ decisions behind it. Exact shapes are in `docs/national-rail/CONTRACT.md`.
   2 to 3 s (it refuses every consumer at once at busy moments, staging
   2026-12-23). Any other 429 is not retried. Syncer twin:
   `LdbwsRestSource.BUSY_RETRY_MS`.
-- Also `operatorsAround`: two plain boards (two hours back, two to four ahead)
-  at most once a day per station, to widen the companies list.
 
 ### `railStream.ts`: the socket copy
 - **What:** a lighter copy of a rail board for the WebSocket: only the next 10
@@ -85,96 +83,78 @@ decisions behind it. Exact shapes are in `docs/national-rail/CONTRACT.md`.
   there would only repeat the TfL board).
 - Built once and kept; TfL stations change a few times a year.
 
-### `railStationOperators.ts`: companies at each station
-- **What:** every company ever seen at a station (`KEEP_DAYS`: kept for good
-  since 2026-12-30, was 35 days; docs/national-rail/OPERATIONS.md "Kept for
-  good"), so settings can offer all of them, not only those running now.
-  Kings Cross on Christmas Eve evening showed Great Northern alone, but LNER,
-  Hull Trains, Grand Central and Lumo all run there.
-- **How it learns:** every board held adds its companies to its station and to
-  every station its trains call at. Firestore
-  `railStationOperators/{id}` as `ops.{code}: lastSeenMs`.
-- **Cost decisions:** writes batched, at most one per company per station per 3
-  days per worker; the shared index read whole once a day and by changes
-  every 3 hours; per-station reads cached 10 minutes. On staging the index is
-  also kept in SQLite (`rail_learning` row `_operatorsIndex`,
-  `RailLearningReplica.indexSnapshot`), so a restart reads only the stations
-  changed since it (2026-12-27: each deploy was about 2,350 reads per worker;
-  now about one per changed station). The log says which:
-  `index holds N stations (read whole | kept copy, M changed)`.
-- **Staging only:** `learning` is false in production; it then reads from the
-  replica (below).
-- `indexed(id)` reads only the shared index, so every worker gives the same
-  pairing answer (a per-worker answer gave different ETags per request, fixed
-  2026-12-26).
+### `railStationOperators.ts`, `railStationReach.ts`: companies and destinations
+- **What:** each station's companies (`of(id)`) and where its trains go
+  directly (`get(id)`: `to`, the busiest as `top` and `weights`,
+  `confident`), and how many places a station reaches (`sizeOf`, for
+  ranking). Read-only views of `railDataReplica.ts`.
+- **Where from:** Network Rail's full timetable, built and applied by
+  `scripts/buildRailTimetable.ts` and `scripts/applyRailTimetable.ts`
+  (docs/national-rail/OPERATIONS.md "Station companies and destinations").
+  Kings Cross on Christmas Eve evening showed Great Northern alone on its
+  board; the timetable gives all six companies.
+- **`confident`:** "no direct trains" is said only while the timetable a
+  record came from stands (`tt.until`, the next timetable change, at most
+  240 days off) or the record has `timetable: true` (by hand). Otherwise the
+  app hints and never blocks.
+- **Why not learned any more (owner, 2026-12-31):** learning from live boards
+  (a background round, sweeps, a look either side of now) took weeks, cost
+  thousands of National Rail calls and over 20,000 Firestore writes a day,
+  and stored diversions and specials for good. The timetable gave 97% of what
+  it had found and a third more, in one load.
+- Firestore `railStationOperators/{id}`: `ops.{code}: madeAt`;
+  `railStationReach/{id}`: `to`, `n` (trains a day), `tt.until`, `updatedAt`,
+  `lastUpdatedTime`.
 
-### `railStationReach.ts`: where a station's trains go
-- **What:** destinations from each station, a count per destination (for
-  "Popular from here"), and which two-hour slots of the week have been seen.
-- **How it learns:** each train on a board teaches every stop after it, from
-  every stop before, so one watched board teaches a whole line.
-- **`confident`:** "no direct trains" is trusted only once most two-hour
-  slots of every day (04:00 to midnight) have been seen in the last 35 days
-  (`CONFIDENT_DAYS`; the slots are kept for good, only the trust lapses), or a
-  full week of timetable has been read in the last 35 days
-  (`TIMETABLE_TRUST_DAYS`). Until then the app hints and never
-  blocks.
-- **Cost decisions:** a station that learned a new destination or slot is
-  saved within the hour; one with only counts to add waits for the daily write
-  (`COUNTS_EVERY_MS`, 2026-12-27: one train adds to every station on its route,
-  so the hourly write was 2,000 to 4,500 Firestore writes an hour on staging,
-  past the free plan's 20,000 a day). On shutdown what is waiting, the write times
-  and the pairs and slots already written are kept in SQLite (`rail_learning` row
-  `_reachWaiting`, one local write: PM2 allows about 1.5 s, too little for
-  hundreds of Firestore writes) and picked up on the next start, then deleted so
-  nothing is added twice. So a restart loses no counts, does not put the daily
-  write off, and does not rewrite every station it sees (2026-12-27). Logs:
-  `RAIL_REACH: kept N station(s) waiting and M known` / `picked up ...`.
-  Each save logs `RAIL_REACH: wrote N station(s) ...`. Reads cached 10 minutes.
-- Firestore `railStationReach/{id}`: `to`, `n`, `slots`, `tt`, `updatedAt`.
-
-### `railLearnRound.ts`: the background learning round
-- **What:** on one worker, looks at every station in turn, one board each,
-  within `RAIL_LEARN_CALLS_PER_HOUR` (600). Behind `nationalRail.learn`.
-- **Why:** a station nobody watches would never be learned.
-- **Decisions:** stations in id order from a saved place (a restart carries
-  on); a station with a live board held is skipped; a round takes about 9
-  hours so each station is seen at a different time each day; a refused key,
-  a quota refusal or five server errors in a row pause it, one station's
-  server error skips it (`railFailure.ts`); the cursor is saved every 10 minutes.
-  The board is read for learning only, never stored or pushed.
-
-### `railFailure.ts`: skip or stop after a failed look
-- **What:** `afterFailure()`, shared by the sweep (`scripts/learnRailNow.ts`)
-  and the background round, so both treat failures alike.
-- **Decisions:** one station's 5xx skips that station (GLT gets a 500 every
-  time; it stopped both December sweeps and kept the round asking it every 15
-  minutes, PR #211 review); five in a row, a refused key (401, 403) or a quota
-  429 stop; the gateway's spike arrest only skips.
-
-### `railLearningReplica.ts`: production's copy of the learning
-- **What:** on a server with learning off, both stores are held like TfL's
-  data: the main worker syncs only records changed since its checkpoint
-  (`lastUpdatedTime`) into SQLite `rail_learning` and memory and listens for
-  more; other workers reread SQLite every 10 minutes; the stores read from
-  memory and write nowhere.
+### `railDataReplica.ts`: every server's copy
+- **What:** both collections held like TfL's reference data: the main worker
+  syncs only records changed since its checkpoint (`lastUpdatedTime`) into
+  SQLite and memory and listens for more; other workers reread SQLite every
+  10 minutes. Nothing on a server writes them.
 - **Why (2026-12-26):** each station's companies, destinations and search size
-  had been one Firestore read per station per worker every 10 minutes or every
-  day. Now a restart costs about two reads and a request none.
-- **Decision:** not installed on staging (learning on), where its own writes
-  would only echo back. The copy script stamps `lastUpdatedTime`; without it
-  production never sees a copy.
+  had been one Firestore read per station per worker. Now a restart costs
+  about one read and a request none.
+- **Decision:** the SQLite table keeps its first name, `rail_learning`, so each
+  server's copy and checkpoint carry over without a full read.
+  `GET /internal/rail-data` hands the copy to the apply script, only once the
+  syncing worker's Firestore sync has succeeded (503 after a failed one).
+- **PR #214 review:** the reread (`loadLocal`) is read-only (learning's
+  leftover rows are dropped once at boot) and swaps only when a record
+  differs (`copyDiffers`); the syncing worker never rereads after boot, as
+  its memory is ahead of SQLite while a write is in flight. `changedAt`
+  (changes after boot) lets the station list keep its last whole TfL pairs
+  for 15 minutes after a change (`RAIL_TWINS_SETTLE_MS`).
 
-### `railTimetable.ts`: reading Darwin's timetable
-- **What:** streams Darwin's daily timetable file to find, per station, the
-  companies that call and the stations reached directly, by kind of day.
-- **Decisions:** passenger trains only (no buses, replacement buses, ships or
-  charters, nor cancelled services); a call counts only with a public time;
-  trains that divide or join count through to each portion; the file covers
-  several dates with partial edges, so each date is classed as a whole day, a
-  part day or too thin, using `WHOLE_DAY_SHARE` and `USUAL_SHARE`. Writes the
-  same maps learning fills, so the two add up. Run by
-  `src/scripts/importRailTimetable.ts`; needs the Darwin files (owner).
+### `railSchedule.ts`, `railTimetable.ts`: reading the timetable
+- **What:** `railSchedule.ts` reads Network Rail's full CIF extract (JSON):
+  four ordinary weeks, the plan in force per train and date, calls at our
+  stations, divides and joins. `railTimetable.ts` (`buildRead`) counts per
+  station the companies that call and the stations reached directly, with
+  trains a day.
+- **Decisions:** passenger trains only (no buses, replacement buses, ships,
+  charters or freight); a call counts only where people can board or leave;
+  stops no one boards at are kept only to follow a divide or join (the
+  sleepers at Edinburgh), and add no company; each date is a whole day, a
+  holiday or an edge (`WHOLE_DAY_SHARE`, `USUAL_SHARE`), so a Sunday-only
+  train is not missed and holidays add places but no counts. A platform
+  filed under a code of its own counts as its station (`CRS_ALIAS`,
+  `TIPLOC_ALIAS`: Elizabeth line, HS1, Worcestershire Parkway, Aberdare's
+  second platform). Places with passengers that are not ours are listed
+  (`unmatched`) for the build's station check, which leaves out
+  `src/data/nationalRail/notNationalRail.json`.
+
+### `railTimetableReminder.ts`: when to load the next timetable
+- **What:** production's backend emails support 21 days before the
+  timetable's `until` (09:00 London), then weekly until a newer one is
+  loaded (docs/national-rail/OPERATIONS.md, "The reminder email").
+- **Decisions:** production only (`APP_ENV`, `RAIL_TIMETABLE_REMINDER`);
+  `until` from the copy in memory, so a check reads nothing; one read and
+  one write of `app_config/rail_timetable_reminder` claim each email, so no
+  two servers send it, and each claim's token lets only its sender give it
+  back or mark it sent; a failed send is tried again the next hour. `until`
+  is the date most stations hold. It starts once production holds a
+  timetable (the first `ops/rail-timetable.sh prod`); before that there is
+  no date.
 
 ### `railOperators.data.ts`: the companies list
 - **What:** code, name, livery colour, logo file and size, and `compact` (can
@@ -199,13 +179,13 @@ decisions behind it. Exact shapes are in `docs/national-rail/CONTRACT.md`.
 | File | What and why |
 |---|---|
 | `../nationalRailGate.ts` | Version floor per platform (`NATIONALRAIL_MIN_VERSION_*`), set above any build until the rail build ships, because the flag is per platform not per version and an old build would draw cancellations as countdowns. Strips rail from old builds' profiles and keeps it on save (`keepingRail`), so an old phone never deletes a station added on a new one. |
-| `../nationalRailSelection.ts` | Search, nearby, resolve, line and direction for `mode=national-rail`, as pure functions; no Firestore; airport and ferry marks by station code; "Also here" TfL modes (never bus). |
-| `../railStationService.ts` | In-memory station index (filled by DataCacheService); nearby 30 miles, 20 at most (owner, 2026-12-21); the compact `rail-index` rows. |
+| `../nationalRailSelection.ts` | Search, nearby, resolve, line and direction for `mode=national-rail`, as pure functions; no Firestore; airport and ferry marks by station code; "Also here" TfL modes (never bus). Stations only TfL's own trains call at (`onlyTflModes`: companies all `XR`/`LO`, a twin in each mode) are left out of picking a station, kept as destinations; `tflOnly` not sent until the app's card is fixed (CONTRACT §3.2a, 2026-12-31). |
+| `../railStationService.ts` | In-memory station index (filled by DataCacheService); nearby 30 miles, 50 at most (owner, 2026-12-21; was 20); the compact `rail-index` rows, leaving out the TfL-only stations the controller's memo names (`RailIndexTwins.tflOnly`). |
 | `../railStationBuilder.ts` | Builds station docs from `stations.json`: one doc per CRS code, other NaPTAN entries as `memberIds` (Clapham Junction has five). |
 | `../railBannerService.ts` | The banner's served values: defaults, env overrides, the live Firestore document from the admin page, validation (every edit needs a reason). Shown to everyone on every visit until April 2027 (owner, 2026-12-21), not a one-time card. |
 | `../../models/railStation.ts` | The station doc. Deliberately not a TfL `Station`. |
 | `../../controllers/railOperatorsController.ts`, `webRailController.ts` | Public, read-only endpoints. |
-| `../dataCacheService.ts`, `../localDbService.ts` | Replicate `railStations` and, with learning off, the two learning stores. |
+| `../dataCacheService.ts`, `../localDbService.ts` | Replicate `railStations`, `railStationOperators` and `railStationReach`. |
 
 ## Scripts (`src/scripts/`)
 
@@ -214,15 +194,16 @@ decisions behind it. Exact shapes are in `docs/national-rail/CONTRACT.md`.
 | `seedRailStations.ts` | Writes `railStations` | Trial run by default; `--prod` needed for production; July docs soft-deleted (a hard delete is invisible to replication) |
 | `refreshRailStations.ts` | Compares the list with NaPTAN | Additions by `--add` only; codes reported, never taken |
 | `makeRailCrsIndex.ts` | The Syncer's code list | Same builder as the seed; a test fails if the Syncer's copy drifts |
-| `learnRailNow.ts` | One-off learning sweep | Staging; unknown stations first |
-| `copyRailLearning.ts` | Staging learning to production | Owner runs it; only changed records |
-| `importRailTimetable.ts` | Timetable into the learning stores | Needs Darwin files |
+| `buildRailTimetable.ts` | Network Rail's full timetable to one data file | No Firestore, no National Rail calls |
+| `applyRailTimetable.ts` | That file to one project, changes only | Dry run by default; reads what is there from the backend's memory; `--prod` for production; `--which-project` names the key's project |
+| `ops/rail-timetable.sh` (repo root) | Both steps from the Mac, `staging` then `prod` | Station check, dry run, asks, waits; production gets the file staging was loaded with |
+| `railTimetableReminder.ts` | The reminder by hand | Status, or `--send-test` |
 | `exportWebRailStations.ts` | Website station facts | Writes into StationlyUI `web/` |
 | `railSwitch.ts`, `flagUsers.ts` | Flags from a terminal | `--project` must match the key's project |
 | `deriveNationalRailCorridors.ts`, `seedNationalRailMode.ts` | The July 2026 attempt (corridors as lines) | Superseded; kept for the research. The corridor method fragmented in London. The July station seeder (`seedNationalRailStations.ts`) is removed: it wrote TfL-shaped docs to whatever project its key named, with no project check (PR #208 review). `seedRailStations.ts --cleanup-july` removes what it wrote. |
 
 ## Tests
 
-`src/tests/nationalRail.test.ts` (91 tests), `railSwitch.test.ts`,
-`railTimetable.test.ts`, `webRail.test.ts`, `featureFlags.test.ts`. Run all
-with `npm test`.
+`src/tests/nationalRail.test.ts` (83 tests), `railSwitch.test.ts`,
+`railSchedule.test.ts`, `railTimetable.test.ts`, `railTimetableReminder.test.ts`, `webRail.test.ts`,
+`featureFlags.test.ts`. Run all with `npm test`.

@@ -30,7 +30,7 @@ to open.
 |---|---|
 | `docs/national-rail/README.md` | Overview and how the parts fit |
 | `docs/national-rail/CONTRACT.md` | Exact ids, Firestore shapes, every endpoint, the payload, flags and the version floor |
-| `docs/national-rail/OPERATIONS.md` | Switches, turning off and on, going live, learning, sweeps, station refresh, timetable import, launch plan, quota, what to watch |
+| `docs/national-rail/OPERATIONS.md` | Switches, turning off and on, going live, station companies and destinations (the timetable), station refresh, launch plan, quota, what to watch |
 | `docs/national-rail/PROJECT_PLAN.md` | Phases, tasks, exit checks and the dated log of every session (long; search it) |
 | `docs/NATIONAL_RAIL_V2_PLAN.md` | Why, and the plan of record (2026-12-11) |
 | `docs/FEATURE_FLAGS.md` | The flag system, per-account targeting |
@@ -72,9 +72,10 @@ Backend fallback: RailBoardService fetches one board itself when it holds none f
 
 Reference data, never per request:
   stations.json → seed script → Firestore railStations → SQLite rail_stations → memory
-  learning (staging only) → Firestore railStationOperators / railStationReach
-                          → copyRailLearning.ts (by hand) → production Firestore
-                          → production SQLite rail_learning → memory
+  Network Rail timetable → buildRailTimetable.ts → one data file
+                         → applyRailTimetable.ts (by hand, staging then production)
+                         → Firestore railStationOperators / railStationReach
+                         → SQLite rail_learning → memory (every server)
 ```
 
 A rail station is one board with one direction (`national-rail`, `all`), ids
@@ -114,13 +115,20 @@ Endpoints are in CONTRACT §3; code is `src/services/nationalRailSelection.ts`,
 `src/services/railStationService.ts` and `src/controllers/stationController.ts`.
 
 - **Search and nearby:** `GET /stations/search?mode=national-rail`. Nearby is
-  within 30 miles (`RAIL_NEARBY_RADIUS_M`), up to 20 (`RAIL_NEARBY_LIMIT`),
+  within 30 miles (`RAIL_NEARBY_RADIUS_M`), up to 50 (`RAIL_NEARBY_LIMIT`),
   closest first. Rows carry company logos, Tube, Elizabeth line and airport
   marks; no line dot (owner).
 - **Twin stations:** `railInterchange.ts` pairs a rail station with TfL stops
   within `RAIL_TWIN_RADIUS_M` (500 m, cap 700) that share its name, for
   roundels and banner cards. Stations where only London Overground or
   Elizabeth line trains stop are left out of banner pairing.
+- **Stations only TfL's own trains call at (2026-12-31, owner):** 85 stations
+  whose companies are all Elizabeth line and/or Overground (Hackney Central,
+  Bond Street, Whitechapel...) are hidden from rail search, nearby and the
+  station list, kept as destinations, and found under their TfL mode;
+  `tflOnly` is not sent, because the app's card opens out of sight. They come
+  back with the card in the next app release. CONTRACT §3.2a, OPERATIONS
+  "Stations only TfL trains call at".
 - **Companies at a station:** `GET /stations/operators/:id` from
   `railStationOperators` (§3.4), never just what runs right now.
 - **Destinations:** `GET /stations/reach/:id`: places trains go, "Popular from
@@ -150,49 +158,35 @@ Endpoints are in CONTRACT §3; code is `src/services/nationalRailSelection.ts`,
   (needs a separate National Rail subscription, owner).
 - **No Firestore** anywhere on the live path.
 
-### 3.4 Learning (which companies and destinations each station has)
+### 3.4 Companies and destinations of each station (the timetable)
 
-- **Stores:** `railStationOperators.ts` (company codes per station, kept 35
-  days) and `railStationReach.ts` (destinations, counts, time slots seen).
-  Both learn from every board the server holds.
-- **The round:** `railLearnRound.ts` visits every station in turn within
-  `RAIL_LEARN_CALLS_PER_HOUR` (600), behind the flag `nationalRail.learn`.
-- **The sweep:** `src/scripts/learnRailNow.ts`: one look at every station now,
-  unknown stations first; trial run by default; `--write --project <id>`,
-  `--calls-per-hour` (2,000, cap 3,000), `--crs`, `--limit`, `--only-unknown`.
-  About 2 hours 40 minutes. It sees only the next two hours of trains, so run
-  it on a normal weekday and a Sunday.
-- **Staging only:** `RAIL_LEARNING` on/off; unset means on only when
-  `APP_ENV=staging` (`railLearningOn()`). Off: no learning writes, no round.
-- **Production holds a copy** (`railLearningReplica.ts`, 2026-12-26): when
-  learning is off the main worker syncs both collections by
-  `lastUpdatedTime` into SQLite `rail_learning` and memory, other workers
-  reread SQLite, and both stores read only from memory. No per-request
-  Firestore reads; about two reads a restart.
-- **The copy:** `src/scripts/copyRailLearning.ts --from-key … --to-key …`;
-  trial by default; `--to-project <id> --write`, `--prod` for a production
-  target, `--prune` marks extras `deleted`. Writes only new or changed
-  records and stamps `lastUpdatedTime` (without it production never sees
-  them). Refuses same project, a near-empty source, or a mismatched project.
-  The owner runs it; `OPERATIONS.md` "Learning on staging only".
-- **Staging costs:** destination counts saved hourly, companies only when new
-  or 3 days unseen, the round's cursor every 10 minutes, the companies index
-  read by changes plus once a day.
-
-### 3.5 Timetable import
-
-`src/scripts/importRailTimetable.ts` and `railTimetable.ts` read Darwin
-timetable files to mark each station's usual destinations and companies for
-the whole week (night and Sunday-only trains included). It needs the owner to
-download Darwin files (each download needs permission). `OPERATIONS.md`
-"Timetable import".
+- **Source (since 2026-12-31):** Network Rail's full timetable ("NWR
+  Schedule" on the Rail Data Marketplace). `buildRailTimetable.ts` reads it
+  into one data file (no Firestore, no National Rail calls);
+  `applyRailTimetable.ts` writes only the stations that changed, reading what
+  is there from the backend's memory (`GET /internal/rail-data`). Apply on
+  staging, check, then the same file on production. At each timetable change
+  (May, December), ideally monthly. `OPERATIONS.md` "Station companies and
+  destinations".
+- **Stores:** `railStationOperators.ts` (`of`) and `railStationReach.ts`
+  (`get`, `sizeOf`): read-only views of `railDataReplica.ts`, the copy every
+  server holds like TfL's reference data (SQLite `rail_learning`, memory).
+  No per-request Firestore read or National Rail call.
+- **"No direct trains"** is said only until the timetable's `tt.until` (the
+  next timetable change); after it the app hints.
+- **Removed (owner, 2026-12-31):** learning from live boards (the round,
+  the sweeps, the looks either side of now, `RAIL_LEARNING`, the
+  staging-to-production copy, the Darwin two-day import). It cost over
+  20,000 Firestore writes a day on staging and thousands of National Rail
+  calls, and stored diversions for good; the timetable gave 97% of what it
+  had and a third more in one load.
 
 ### 3.6 Flags, gate and master switch
 
 - **Flags** (`featureFlagService.ts`, one Firestore document with a listener):
   `nationalRail.enabled` (master switch, server and Syncer),
   `nationalRail.mode` (the mode tile), `nationalRail.banner`,
-  `nationalRail.walkTime` (off, owner), `nationalRail.learn` (server),
+  `nationalRail.walkTime` (off, owner),
   `nationalRail.web` (website). Per-account targeting (users, percent) in
   `FEATURE_FLAGS.md`; `src/scripts/flagUsers.ts`.
 - **Gate:** `nationalRailGate.ts`: `NATIONALRAIL_MIN_VERSION_IOS` and
@@ -255,21 +249,18 @@ Code map and tests are in StationlyUI `docs/NATIONAL_RAIL.md`. Main pieces:
 |---|---|---|
 | `NATIONALRAIL_LIVE_API_KEY`, `NATIONALRAIL_LIVE_LDBWS_URL` | backend env | none (secret) |
 | `NATIONALRAIL_MIN_VERSION_IOS`, `_ANDROID` | backend env | floors in `nationalRailGate.ts` |
-| `RAIL_LEARNING` | backend env | on only for staging |
-| `RAIL_LEARN_CALLS_PER_HOUR` | backend env | 600 |
-| `RAIL_REACH_CONFIDENT_SHARE` | backend env | see `railStationReach.ts` |
 | `RAIL_TWIN_RADIUS_M` | backend env | 500, cap 700 |
-| `RAIL_NEARBY_RADIUS_M`, `RAIL_NEARBY_LIMIT` | backend env | 30 miles, 20 |
+| `RAIL_NEARBY_RADIUS_M`, `RAIL_NEARBY_LIMIT` | backend env | 30 miles, 50 (most allowed: 50) |
 | `RAIL_BANNER_OFF`, `_UNTIL`, `_SNOOZE_DAYS` | backend env | on, 2027-04-01, 14 |
 | `FLAG_NATIONAL_RAIL_*` | backend env | overrides for the flags |
 | `nationalrail.live.*` | Syncer properties | interval 30 s, 3,500 calls an hour |
 
 ## 5. Firestore cost (after 2026-12-26)
 
-- **Production:** zero writes except copy runs; reads are a full sync once,
-  then only changed records; per request none.
-- **Staging:** roughly 3,000 writes a day measured on Boxing Day, an estimated
-  6,000 to 10,000 on a weekday, plus about 5,000 on a sweep day.
+- **Rail data, both environments (since 2026-12-31):** no writes except
+  timetable applies (about 5,200 the first time, then only changes); reads
+  are a full sync once, then only changed records; per request none.
+  Learning, which used over 20,000 writes a day on staging, is removed.
 - **Untouched and fine:** the flags and banner documents (one listener each),
   app events (one batched document per device per day), the Syncer (one flags
   listener and the shared subscription list).
@@ -281,10 +272,9 @@ Code map and tests are in StationlyUI `docs/NATIONAL_RAIL.md`. Main pieces:
 - `RAIL_BANNER_SNOOZE_DAYS=0` (temporary, backup
   `/tmp/env.bak-20261226-snooze` on the server): set back to 14 when the owner
   finishes testing.
-- `~/learn-sweeps.sh` (pid in `~/learn-sweeps.pid`) runs full sweeps at 10:30
-  on 2026-12-27 and 2026-12-29, logs `~/learnRailNow-<date>.log`.
-- SQLite `rail_learning` holds a copy from a short read-only test; harmless
-  while staging learns.
+- Learning stopped on staging 2026-12-30 (`~/learn-sweeps.sh` stopped); the
+  timetable applied 2026-12-30 and 31 (data file and before-copies in
+  `~/stationly-backend/data/rail-timetable/`).
 - Backups: backend dist `/tmp/bak-20261226e` to `l`; Syncer jar
   `~/stationly_syncer.jar.bak-20261226a`.
 - More: the memory file `staging_temp_state.md` lists device changes too.
@@ -298,15 +288,17 @@ overwrites the staging `.env`).
 In order, details in `OPERATIONS.md`:
 1. Ship the app builds (iOS 1.2, Android) with the banner events in them.
 2. Seed `railStations` in production and deploy the Syncer with the code list.
-3. Run `copyRailLearning.ts` from staging to production (after the sweeps).
-4. Set the production key and quota; leave `RAIL_LEARNING` unset (off).
+3. Apply the timetable data file staging was checked with
+   (`applyRailTimetable.ts --write --project <id> --prod`, on the production server).
+4. Set the production key and quota.
 5. Turn flags on by share of accounts; decide the National Rail call budget
    before the 10% step (about 16 busy stations fully live at 3,500 an hour).
 
 ## 8. Tests
 
 - Backend: `npm test` (all suites); rail alone
-  `npx ts-node src/tests/nationalRail.test.ts` (91 tests).
+  `npx ts-node src/tests/nationalRail.test.ts` (83 tests), timetable
+  `railSchedule.test.ts` and `railTimetable.test.ts`.
 - App: `./gradlew :core:allTests :composeApp:testDebugUnitTest
   :android:app:testStagingDebugUnitTest` (core 820, shared UI 283, Android
   161 at last run); `python3 scripts/sdui_keys.py --check`.
@@ -315,11 +307,18 @@ In order, details in `OPERATIONS.md`:
 
 ## 9. Traps
 
-- A copy without `lastUpdatedTime` never reaches production's replica.
-- PM2 runs several workers in production: anything held in memory must be
-  rebuilt the same on each, or two requests disagree (pairing ETag bug, fixed).
-- The first seconds after a restart have no companies index; the rail-index
-  endpoint sends the plain list then, and the app rechecks within the hour.
+- A rail data write without `lastUpdatedTime` never reaches the servers' copies
+  (applyRailTimetable.ts stamps it).
+- PM2 may run several workers: anything held in memory must be rebuilt the
+  same on each, or two requests disagree (pairing ETag bug, fixed). Staging
+  runs one (cluster mode, `instances 1`, checked 2026-12-31). Production's
+  deploy starts it with `pm2 start ... -i 1` when it is not running and
+  `pm2 reload` keeps the count it has; not checked on the server (production
+  is not read). The live stream already needs one worker
+  (`StationStreamHub.assertSingleInstance`).
+- Before a server's copy is read (seconds after a restart), or before the
+  first timetable is applied, there are no companies; the rail-index endpoint
+  sends the plain list then, and the app rechecks within the hour.
 - NaPTAN marks many heritage stops as rail and LDBWS knows many of their
   codes; additions are chosen by hand.
 - iOS Compose resources can go stale in the XCFramework; rebuild it before
@@ -330,8 +329,8 @@ In order, details in `OPERATIONS.md`:
 ## 10. Open items
 
 - Commit and push (owner's go-ahead), then PRs.
-- Scheduled station list refresh; the Darwin timetable subscription.
-- Measure staging weekday writes after Tuesday's sweep; restore snooze to 14.
+- Scheduled station list refresh; an automatic monthly timetable apply.
+- Restore the banner snooze to 14 on staging.
 - Untested: two banner cards hiding together, a card tap at the limit, dark
   mode, large text and Reduce Motion this round, the iPhone screen itself.
 - Admin pages deploy; `widget.nudge` in production; network-wide incident

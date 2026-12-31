@@ -145,10 +145,14 @@ with the chosen accounts. `0` or `null` takes a share away. From a terminal:
 | `nationalRail.banner` | android, ios | The "New on Stationly: National Rail" card at the top of home and of the mode step, for every build offered the mode tile, every visit, until `RAIL_BANNER_UNTIL` (default 2027-04-01, London). Home's close hides it on that phone for `RAIL_BANNER_SNOOZE_DAYS` (14). Copy is served (`rail.banner.*`, `railBannerService.ts`). Needs `nationalRail.enabled` and `nationalRail.mode` too |
 | `nationalRail.walkTime` | android, ios | Station settings' "Time to get here" for a rail station: trains you could not catch come off the board, the widget and the screensaver. Off: the setting is hidden and no train is left off for it; a time someone saved is kept and applies again when it is back on. Owner, 2026-12-22 |
 | `widget.nudge` | server | iPhone widgets are told when departures at their stations change (a WidgetKit push, iOS 26+), as Android widgets are by FCM, and fetch for themselves. At most once every 10 minutes a phone and one lookup a station every 5, nothing 01:00 to 05:00 London; tune with `WIDGET_NUDGE_DEVICE_MIN`, `WIDGET_NUDGE_STATION_MIN`, `WIDGET_NUDGE_QUIET` (`01:00-05:00`, or `none`). Off: widgets refresh on their own schedule and when tapped. `widgetNudgeService.ts`. Owner, 2026-12-23; on for staging only (`FLAG_WIDGET_NUDGE=true`) |
-| `nationalRail.learn` | server | The learning round (`railLearnRound.ts`): on one worker, every rail station in turn, one plain board each, within `RAIL_LEARN_CALLS_PER_HOUR` (default 600, at most 3,000), so stations nobody watches still teach where their trains go (`railStationReach`) and who runs them (`railStationOperators`). Skips stations with a live board held now; resumes from `railLearn/round` after a restart; a refusal that is not the spike arrest pauses it 15 minutes. Read for learning only: not stored, served or pushed. Off: only watched boards teach. Owner, 2026-12-24; on for staging only (`FLAG_NATIONAL_RAIL_LEARN=true`) |
 | `nationalRail.web` | server | Live times on the website's station pages (`GET /api/v1/web/rail/:crs`). Off: 404, and the pages say live times are not available. Needs `nationalRail.enabled` too. WEB_STATUS_API.md, national-rail/PROJECT_PLAN.md Phase 6 |
 
 ## Not here
+
+`nationalRail.learn` (the rail learning round) was removed on 2026-12-31 with
+the learning itself: station companies and destinations come from Network
+Rail's timetable (docs/national-rail/OPERATIONS.md). A value still stored for
+it is ignored, as any unknown key is.
 
 Percentage rollouts (accounts can be listed instead, above), and `notify.*`, which are settings
 rather than features: see `notificationPolicyService.ts`.
