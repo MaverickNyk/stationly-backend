@@ -105,12 +105,6 @@ export const FEATURE_FLAGS: FeatureFlag[] = [
         targets: ['server'],
     },
     {
-        key: 'nationalRail.learn',
-        about: 'The learning round: every National Rail station\'s board is looked at in turn, within RAIL_LEARN_CALLS_PER_HOUR (default 600), so the stations its trains go to and the operators that run there are known for every station, not only those people watch. Off: only watched and opened stations are learned.',
-        // Owner, 2026-12-24. RailLearnRound. Read by this backend only. Off until turned on.
-        targets: ['server'],
-    },
-    {
         key: 'nationalRail.web',
         about: 'Live train times on the website\'s station pages (/api/v1/web/rail/:crs). Off: those pages show their station facts only.',
         // docs/national-rail/PROJECT_PLAN.md Phase 6. Read by this backend only.

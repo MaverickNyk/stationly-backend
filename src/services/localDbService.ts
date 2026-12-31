@@ -79,8 +79,8 @@ export class LocalDbService {
                 crs TEXT,
                 raw_data TEXT
             )`,
-            // What staging learned about National Rail (companies, destinations),
-            // copied to a server that does not learn: railLearningReplica.ts.
+            // Each National Rail station's companies and destinations, from the
+            // timetable: railDataReplica.ts (named when they were learned).
             `CREATE TABLE IF NOT EXISTS rail_learning (
                 collection TEXT NOT NULL,
                 id TEXT NOT NULL,

@@ -1,8 +1,7 @@
 import { db } from '../config/firebase';
 import { RailStationService } from './railStationService';
 import { RAIL_COLLECTION } from '../models/railStation';
-import { railLearningOn } from './nationalRail/railStationOperators';
-import { RailLearningReplica, LEARNING_COLLECTIONS } from './nationalRail/railLearningReplica';
+import { RailDataReplica, RAIL_DATA_COLLECTIONS } from './nationalRail/railDataReplica';
 import { Station, TransportMode } from '../models';
 import { LocalDbService } from './localDbService';
 import { LineStatusStreamHub, LineStatusSource } from './lineStatusStreamHub';
@@ -94,8 +93,8 @@ export class DataCacheService {
                 if (!settled && rows.length < before) return;
                 RailStationService.replaceAll(rows.map(r => JSON.parse(r.raw_data)));
                 if (before === 0) console.log(`CACHE: 🚆 Rail stations loaded from SQLite: ${RailStationService.size()}`);
-                // And what staging learned, which the syncing worker keeps in SQLite too.
-                if (!railLearningOn()) await RailLearningReplica.loadLocal();
+                // And each station's companies and destinations, which the syncing worker keeps in SQLite too.
+                await RailDataReplica.loadLocal();
             } catch (e: any) {
                 settled = false;
                 console.warn(`CACHE: ⚠️ Rail stations reread failed: ${e?.message ?? e}`);
@@ -132,7 +131,7 @@ export class DataCacheService {
         // National Rail stations: their own table and index, never `stations`.
         const localRail = await LocalDbService.all<{ id: string, raw_data: string }>('SELECT id, raw_data FROM rail_stations');
         RailStationService.replaceAll(localRail.map(r => JSON.parse(r.raw_data)));
-        if (!railLearningOn()) await RailLearningReplica.loadLocal();
+        await RailDataReplica.loadLocal();
 
         // Line statuses are deliberately NOT loaded here: they are memory-only
         // and arrive from the Syncer's push (or the TfL fallback) after boot.
@@ -180,13 +179,13 @@ export class DataCacheService {
                 apply: async (id, data) => { RailStationService.put({ ...data, id }); await LocalDbService.upsertRailStation(id, { ...data, id }); },
                 remove: async (id) => { RailStationService.remove(id); await LocalDbService.run('DELETE FROM rail_stations WHERE id = ?', [id]); },
             },
-            // What staging learned, on a server that does not learn (production):
-            // read from Firestore only when changed, never per request.
-            ...(railLearningOn() ? [] : LEARNING_COLLECTIONS.map(name => ({
+            // Each rail station's companies and destinations, from the timetable
+            // (applyRailTimetable.ts): read from Firestore only when changed, never per request.
+            ...RAIL_DATA_COLLECTIONS.map(name => ({
                 name,
-                apply: (id: string, data: any) => RailLearningReplica.apply(name, id, data),
-                remove: (id: string) => RailLearningReplica.remove(name, id),
-            }))),
+                apply: (id: string, data: any) => RailDataReplica.apply(name, id, data),
+                remove: (id: string) => RailDataReplica.remove(name, id),
+            })),
             // NOTE: `lineStatuses` is deliberately ABSENT from this list.
             //
             // It used to be replicated like the others, which meant a boot

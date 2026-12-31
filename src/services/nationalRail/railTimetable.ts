@@ -1,53 +1,27 @@
 /**
- * National Rail's timetable, read for what usually runs at each station: the
- * operators that call there and the stations its trains go to directly
- * (owner, 2026-12-25: setup must follow what runs at a station, not what is
- * on its board at that moment; a station set up at midnight, or a train that
- * runs only on Sundays, must not be missed).
+ * What usually runs at each National Rail station, from journeys already
+ * read out of Network Rail's full timetable (railSchedule.ts): the operators
+ * that call there to pick up or set down, and the stations its trains go to
+ * directly, through a divide or join too (owner, 2026-12-25: setup must
+ * follow what runs at a station, not what is on its board at that moment).
  *
- * The input is Darwin's daily timetable file (`PPTimetable_<ts>_v8.xml.gz`,
- * Rail Data Marketplace, "Darwin Timetable Files"), read as a stream of tags
- * so neither a pretty-printed nor a one-line file is held in memory whole.
- * What is read (docs/NATIONAL_RAIL_HANDOVER.md §2.2 has the measured facts):
+ * Each service date read is one of three ([TimetableDate]):
+ *  - a whole day: at least [WHOLE_DAY_SHARE] of the fullest date's trains,
+ *    each date first scaled by its kind of day's [USUAL_SHARE], so a whole
+ *    Sunday (about 60% of a weekday's trains) still counts and Sunday-only
+ *    trains are not missed;
+ *  - a holiday (utils/bankHolidays.ts: a bank holiday, or Christmas Eve to
+ *    2 January): its trains add operators and destinations, since they are
+ *    real, but it is not counted as a day of the usual timetable;
+ *  - an edge: left out.
  *
- *  - `<Journey rid ssd toc trainCat isPassengerSvc>`: one service. Kept when
- *    it carries passengers and is a train (not a bus, a rail-replacement bus
- *    or a ship), is not a charter (a one-off excursion is not what usually
- *    runs), and is neither cancelled nor deleted.
- *  - `<OR>`, `<IP>`, `<DT>`: its public calls. A call with a public departure
- *    (`ptd`) is somewhere to board, one with a public arrival (`pta`)
- *    somewhere to get off; a call with neither, or cancelled, is not a call.
- *    `<PP>` (passing) and `<OPOR>`/`<OPIP>`/`<OPDT>` (operational) are not.
- *  - `<Association tiploc category>` with `<main rid>` and `<assoc rid>`: a
- *    train that divides (`VV`) or joins (`JJ`) at a place. The portion is its
- *    own Journey from (or to) that place, so without these a London train's
- *    portion to Littlehampton would not count as direct from London. Read
- *    both ways round, so it does not depend on which one is "main".
- *  - The file is a rolling snapshot over several service dates (`ssd`), the
- *    edges partly filled (King's Cross, July 2026: 1, 201, 167 and 4 trains
- *    over four dates). Each date is one of three ([TimetableDate]):
- *    - a whole day: at least [WHOLE_DAY_SHARE] of the fullest date's trains,
- *      each date first scaled by its kind of day's [USUAL_SHARE]. Without
- *      the scaling a Sunday, about 60% of a weekday's trains, could fall just
- *      under and never count, and Sunday-only trains would be missed;
- *    - a holiday (utils/bankHolidays.ts: a bank holiday, or Christmas Eve to
- *      2 January): its trains add operators and destinations, since they are
- *      real, but it is not counted as a day of the usual timetable, so it
- *      never stands in for a weekday, Saturday or Sunday read;
- *    - an edge: left out.
- *
- * Pure: the station mapping is passed in, so the import script
- * (src/scripts/importRailTimetable.ts) maps a timetable location the way
- * learning maps a board's (RailStationService.get), and tests need no data.
+ * Pure: no Firestore, no network; tests need no data.
  */
 
 import { isHolidayService } from '../../utils/bankHolidays';
 
-/** Buses, rail-replacement buses and ships: not trains from here. */
-const NOT_TRAINS = new Set(['BS', 'BR', 'SS']);
 /** A date with fewer trains than this share of the fullest (both scaled by [USUAL_SHARE]) is a snapshot's edge, not a whole day. */
 export const WHOLE_DAY_SHARE = 0.6;
-const CALL_TAGS = new Set(['OR', 'IP', 'DT']);
 
 export type DayType = 'weekday' | 'saturday' | 'sunday';
 
@@ -85,126 +59,31 @@ export interface TimetableRead {
     associations: { seen: number; used: number };
 }
 
-const ATTR_PATTERNS = new Map<string, RegExp>();
-
-/** One attribute of a tag's attribute text. */
-export function attr(attrs: string, name: string): string | undefined {
-    let pattern = ATTR_PATTERNS.get(name);
-    if (!pattern) { pattern = new RegExp(`(?:^|\\s)${name}="([^"]*)"`); ATTR_PATTERNS.set(name, pattern); }
-    return attrs.match(pattern)?.[1];
-}
-
 /** Weekday, Saturday or Sunday, for a service date like 2026-12-28. */
 export function dayType(ssd: string): DayType {
     const d = new Date(`${ssd}T12:00:00Z`).getUTCDay();
     return d === 0 ? 'sunday' : d === 6 ? 'saturday' : 'weekday';
 }
 
-export interface Tag { name: string; closing: boolean; selfClosing: boolean; attrs: string }
-
-/** Every tag in a stream of text chunks (lines or blocks), in order. Comments and declarations are skipped. */
-export async function* tagsOf(chunks: AsyncIterable<string> | Iterable<string>): AsyncGenerator<Tag> {
-    let rest = '';
-    for await (const chunk of chunks) {
-        rest += chunk;
-        let start = rest.indexOf('<');
-        while (start >= 0) {
-            const end = rest.indexOf('>', start);
-            if (end < 0) break;
-            const body = rest.slice(start + 1, end);
-            start = rest.indexOf('<', end);
-            if (body.startsWith('?') || body.startsWith('!')) continue;
-            const closing = body.startsWith('/');
-            const selfClosing = body.endsWith('/');
-            const inner = body.slice(closing ? 1 : 0, selfClosing ? -1 : undefined).trim();
-            const space = inner.search(/\s/);
-            const name = space < 0 ? inner : inner.slice(0, space);
-            // A namespace prefix (ns2:Journey) is not part of the name.
-            yield { name: name.includes(':') ? name.slice(name.indexOf(':') + 1) : name, closing, selfClosing, attrs: space < 0 ? '' : inner.slice(space + 1) };
-        }
-        // Keep only what may hold an unfinished tag.
-        const open = rest.lastIndexOf('<');
-        rest = open >= 0 && rest.indexOf('>', open) < 0 ? rest.slice(open) : '';
-    }
-}
-
-interface Call { id: string; tpl: string; board: boolean; alight: boolean }
-interface Journey { ssd: string; toc: string; calls: Call[] }
+/**
+ * A call at one of our stations: [board] somewhere to get on, [alight]
+ * somewhere to get off. Neither: a stop no one boards or leaves at, kept
+ * only where a train divides or joins (railSchedule.ts), so the divide is
+ * found; it serves no one and adds no operator or destination.
+ */
+export interface Call { id: string; tpl: string; board: boolean; alight: boolean }
+/** One train on one service date: its operator code and its public calls at our stations, in order. */
+export interface Journey { ssd: string; toc: string; calls: Call[] }
+/** A divide (`VV`) or join (`JJ`) at [tiploc] between two journeys, by their keys. */
+export interface Link { tiploc: string; category: string; main?: string; assoc?: string }
 
 /**
- * Reads one timetable file. [toStation] maps a timetable location (TIPLOC) to
- * a station id, or undefined for anything that is not one of our stations.
+ * What runs at each station, from journeys already read (railSchedule.ts).
+ * [journeys] is keyed by any id unique per train and date (a train's uid and
+ * date); [links] name journeys by the same keys; [perDay] counts the
+ * journeys on each service date.
  */
-export async function readTimetable(
-    chunks: AsyncIterable<string> | Iterable<string>,
-    toStation: (tpl: string) => string | undefined,
-): Promise<TimetableRead> {
-    const journeys = new Map<string, Journey>();
-    const perDay = new Map<string, number>();
-    const links: Array<{ tiploc: string; category: string; main?: string; assoc?: string }> = [];
-
-    let current: { rid: string; journey: Journey } | null = null;
-    let keep = false;
-    let link: { tiploc: string; category: string; main?: string; assoc?: string } | null = null;
-
-    const finish = () => {
-        if (current && keep) {
-            const calls = current.journey.calls;
-            if (calls.length > 0) {
-                journeys.set(current.rid, current.journey);
-                perDay.set(current.journey.ssd, (perDay.get(current.journey.ssd) ?? 0) + 1);
-            }
-        }
-        current = null;
-        keep = false;
-    };
-
-    for await (const tag of tagsOf(chunks)) {
-        if (tag.name === 'Journey') {
-            if (tag.closing) { finish(); continue; }
-            finish();
-            const rid = attr(tag.attrs, 'rid') ?? '';
-            const ssd = attr(tag.attrs, 'ssd') ?? '';
-            const toc = attr(tag.attrs, 'toc') ?? '';
-            keep = !!rid && /^\d{4}-\d{2}-\d{2}$/.test(ssd) && !!toc
-                && attr(tag.attrs, 'isPassengerSvc') !== 'false'
-                && !NOT_TRAINS.has(attr(tag.attrs, 'trainCat') ?? '')
-                && attr(tag.attrs, 'isCharter') !== 'true'
-                && attr(tag.attrs, 'can') !== 'true'
-                && attr(tag.attrs, 'deleted') !== 'true';
-            current = { rid, journey: { ssd, toc, calls: [] } };
-            if (tag.selfClosing) finish();
-            continue;
-        }
-        if (tag.name === 'Association') {
-            if (tag.closing) { if (link) links.push(link); link = null; continue; }
-            const deleted = attr(tag.attrs, 'isDeleted') === 'true' || attr(tag.attrs, 'isCancelled') === 'true';
-            const category = attr(tag.attrs, 'category') ?? '';
-            link = deleted || !['VV', 'JJ'].includes(category) ? null : { tiploc: attr(tag.attrs, 'tiploc') ?? '', category };
-            if (tag.selfClosing) { link = null; }
-            continue;
-        }
-        if (link && (tag.name === 'main' || tag.name === 'assoc') && !tag.closing) {
-            const rid = attr(tag.attrs, 'rid');
-            if (rid) link[tag.name] = rid;
-            continue;
-        }
-        if (!current || !keep || tag.closing || !CALL_TAGS.has(tag.name)) continue;
-        if (attr(tag.attrs, 'can') === 'true') continue;
-        const board = attr(tag.attrs, 'ptd') !== undefined;
-        const alight = attr(tag.attrs, 'pta') !== undefined;
-        if (!board && !alight) continue;
-        const tpl = attr(tag.attrs, 'tpl') ?? '';
-        const id = toStation(tpl);
-        if (!id) continue;
-        const calls = (current as { rid: string; journey: Journey }).journey.calls;
-        const last = calls[calls.length - 1];
-        // One station under two locations in a row (a station with two TIPLOCs): one call.
-        if (last && last.id === id) { last.board ||= board; last.alight ||= alight; last.tpl = tpl; continue; }
-        calls.push({ id, tpl, board, alight });
-    }
-    finish();
-
+export function buildRead(journeys: Map<string, Journey>, perDay: Map<string, number>, links: Link[]): TimetableRead {
     // Each date held against the fullest ordinary one, both scaled to a
     // weekday's worth; a holiday is judged by the calendar, not by its trains.
     const scaled = (ssd: string, n: number) => n / USUAL_SHARE[dayType(ssd)];
@@ -248,6 +127,8 @@ export async function readTimetable(
         if (weight === undefined) continue;
         kept += weight;
         for (const c of j.calls) {
+            // A call no one boards or leaves at (kept only to find a divide or join) is not one the company serves.
+            if (!c.board && !c.alight) continue;
             let set = operators.get(c.id);
             if (!set) { set = new Set(); operators.set(c.id, set); }
             set.add(j.toc);
@@ -278,8 +159,8 @@ export async function readTimetable(
             }
         };
         // Both ways round: a divide's portion starts at the place (so the train
-        // before it is the other one) and a join's ends there, whichever Darwin
-        // calls "main". The way round with nothing before the place adds nothing.
+        // before it is the other one) and a join's ends there, whichever the
+        // timetable calls "main". The way round with nothing before the place adds nothing.
         cross(main.calls.slice(0, iMain), assoc.calls.slice(iAssoc));
         cross(assoc.calls.slice(0, iAssoc), main.calls.slice(iMain));
         used++;

@@ -1674,3 +1674,44 @@ version floor or `isRailId`, and no rail text reaches a TfL-only account.
 - Two-line logos read as a smudge on the 22 dp company plates, so they showed as names. Each now has a plate picture cut from its own logo (`public/icons/operators/*-plate.png`, `plateLogo` in `railOperators.data.ts`, `plateLogoUrl` served, list version 6): Northern's one-line wordmark (without "GBR" and its grey box; also its amber board lettering now), and the symbol beside the name for TransPennine, Avanti, West Midlands, South Western, Transport for Wales, Caledonian Sleeper and Heathrow Express. Island Line uses SWR's arrow.
 - Still names: Grand Central (its logo file is too small for a clean roundel), CrossCountry and Greater Anglia (not on Wikimedia; their own sites answer 403 to automated requests, so the files need to be supplied by hand).
 
+
+### 2026-12-30 and 31: companies and destinations from Network Rail's timetable; learning removed
+
+- **Owner:** "on a clean slate it's better to do it from this data rather than
+  learning", then "keep cleaning out all the learning codes ... those are not
+  needed after that".
+- **Why:** four weeks of Network Rail's full timetable (NWR Schedule, CIF
+  JSON) hold 97.4% of the 70,344 station-to-station links learning had found
+  and 23,000 more, and companies for 40 stations learning never placed
+  (Harrow-on-the-Hill). Learning's extra links were its mistakes: sleeper
+  boards listing every portion's stops (Aviemore "to" Aberdeen), joining
+  portions (Aberystwyth "to" Barmouth), football specials (Bordesley). It cost
+  over 20,000 Firestore writes a day on staging and thousands of National
+  Rail calls on the key production shares.
+- **Added:** `railSchedule.ts` (reads the extract: window, plan in force,
+  calls, divides and joins, platform codes of their own),
+  `buildRailTimetable.ts` (one data file, refusals), `applyRailTimetable.ts`
+  (changes only, baseline from the backend's memory via
+  `GET /internal/rail-data`, batches by size, a before-copy, `--prod`),
+  trust until `tt.until` in `railStationReach.ts`.
+- **Removed:** learning from boards in both stores (listeners, looks either
+  side of now, slots, counts, waiting writes, the companies index and its
+  snapshot), `railLearnRound.ts` and the `nationalRail.learn` flag,
+  `railFailure.ts`, `learnRailNow.ts`, `copyRailLearning.ts`, the Darwin
+  two-day importer (`importRailTimetable.ts` and the Darwin reader in
+  `railTimetable.ts`, which keeps the shared counting), `RAIL_LEARNING`,
+  `RAIL_OPERATORS_PROBES_PER_HOUR`, `RAIL_REACH_CONFIDENT_SHARE`,
+  `RAIL_REACH_FETCHES_PER_HOUR` (the reach route no longer fetches a board),
+  `RailBoardService.operatorsAround`, `PredictionCache.onStored`.
+  `railLearningReplica.ts` is now `railDataReplica.ts`, always on; its SQLite
+  table keeps the name `rail_learning` so copies and checkpoints carry over.
+- **Unchanged for the apps:** the operators and reach routes keep their
+  shapes; `coverage` is 1 while the timetable stands, else 0.
+- **Staging:** learning off and the January sweeps stopped (30 Dec); applied
+  in two runs, the second at 08:15 on 31 Dec after the day's writes ran out;
+  a dry run then found nothing to change. Checked on the staging API: King's
+  Cross six companies and 112 destinations, Paddington, Harrow-on-the-Hill,
+  Aviemore, Edinburgh, Deighton (closed, none).
+- Tests: `railSchedule.test.ts` (10), `railTimetable.test.ts` rewritten on
+  journeys (14), `nationalRail.test.ts` 83 (learning tests removed, read
+  tests rewritten); full `npm test` passes.

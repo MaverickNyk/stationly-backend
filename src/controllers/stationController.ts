@@ -23,7 +23,6 @@ import { StationStatusService } from '../services/stationStatusService';
 import { parseClientIdentity } from '../services/appReleaseService';
 import { optionalUid } from '../middleware/optionalUser';
 import { readNaptan, aliasDisplayName } from '../services/predictionSources/predictionUtils';
-import { WebRailBudget } from '../services/nationalRail/webRailService';
 
 /** Which rows to mark "Closed now". Costs nothing unless the caller has the feature and something is closed. */
 async function closedLabeller(req: Request, res: Response, mode: string | undefined): Promise<(s: any, distance: string | undefined) => string | undefined> {
@@ -68,42 +67,25 @@ function railIndexTwins(): RailIndexTwins | undefined {
     // it for a week, so a half one (only the stations' own twins) would hide the
     // Tube's for that long; the plain one is replaced as soon as it changes.
     if (RailInterchangeIndex.builtSize() === 0) return undefined;
-    // Nor before the companies index is read (about 15 s after a start), nor
-    // while it is empty (a project before its first copy of what staging
-    // learned): every pair would be left out, and phones keep the list
-    // (PR #208 review).
-    if (!RailStationOperators.indexLoaded() || RailStationOperators.indexSize() === 0) return undefined;
-    const key = `${RailInterchangeIndex.builtKey()}|${RailStationService.versionKey()}|${RailStationOperators.indexStamp()}`;
+    // Nor while no station's companies are held (a worker before its copy is
+    // read, a project before its first timetable): every pair would be left
+    // out, and phones keep the list (PR #208 review).
+    if (RailStationOperators.size() === 0) return undefined;
+    const key = `${RailInterchangeIndex.builtKey()}|${RailStationService.versionKey()}|${RailStationOperators.stamp()}`;
     if (railTwinsMemo?.key !== key) {
         // Only where a company other than TfL's own calls (owner, 2026-12-26):
         // Clapham High Street's trains are all London Overground, so "National
         // Rail at Clapham High Street" would offer the Overground board again.
         // A station whose companies are not known yet is left out until they are.
         // Left out BEFORE pairing, so a stop at such a station can still pair with
-        // another within 500 m; and from the shared index only, so every worker
-        // gives the same list (one ETag).
-        const map = interchange.twinIds(RailStationService.all().filter(s => hasOwnRailCompany(RailStationOperators.indexed(s.id))));
+        // another within 500 m. Every worker holds the same records, so the
+        // same list (one ETag).
+        const map = interchange.twinIds(RailStationService.all().filter(s => hasOwnRailCompany(RailStationOperators.of(s.id))));
         railTwinsMemo = { key, map };
     }
     const map = railTwinsMemo.map;
     return { key, of: id => map.get(id) };
 }
-
-/**
- * Board fetches the reach route may start an hour (RAIL_REACH_FETCHES_PER_HOUR,
- * default 300, 10 at once), on top of the boards it finds held. Built on first
- * use, after .env loads.
- */
-let reachBudget: WebRailBudget | null = null;
-export function reachFetches(): WebRailBudget {
-    if (!reachBudget) {
-        const n = Number(process.env.RAIL_REACH_FETCHES_PER_HOUR ?? 300);
-        reachBudget = new WebRailBudget(Number.isFinite(n) && n >= 0 ? Math.floor(n) : 300, 10);
-    }
-    return reachBudget;
-}
-/** For the tests. */
-export function setReachFetches(b: WebRailBudget | null): void { reachBudget = b; }
 
 /** TfL's own train companies: London Overground and the Elizabeth line. */
 const TFL_RAIL_COMPANIES = new Set(['LO', 'XR']);
@@ -247,7 +229,7 @@ export class StationController {
         try {
             const station = RailStationService.get(naptanId);
             if (!station) return res.status(404).json({ error: "Station not found", message: `No National Rail station '${naptanId}'.`, naptanId });
-            const operators = await RailStationOperators.list(station.id, station.crs);
+            const operators = RailStationOperators.of(station.id);
             res.set('Cache-Control', 'private, max-age=600');
             return res.json({ id: station.id, operators });
         } catch (error) {
@@ -268,18 +250,18 @@ export class StationController {
             return res.status(503).json({ error: "Station cache not ready", message: "Retry shortly." });
         }
         const twins = railIndexTwins();
-        // Without the TfL pairs yet (a worker starting, nothing learned): kept
+        // Without the TfL pairs yet (a worker starting, no timetable applied): kept
         // five minutes, not a day, so the full list follows soon (PR #208 review).
         res.set('Cache-Control', twins ? 'public, max-age=86400' : 'public, max-age=300');
         return res.json(RailStationService.index(twins));
     }
 
     /**
-     * Where a National Rail station's trains go directly, learned over weeks
-     * rather than read off the board of the moment (RailStationReach), for the
+     * Where a National Rail station's trains go directly, from the timetable
+     * rather than the board of the moment (RailStationReach), for the
      * "Where are you going?" step. `confident` says whether a station missing
      * from `to` can be called "no direct trains". Not @swagger: an app endpoint.
-     * `{ id, to: ["9100...", ...], confident, days }`.
+     * `{ id, crs, to: ["9100...", ...], top, weights, confident, coverage }`.
      */
     static async getStationReach(req: Request, res: Response) {
         const naptanId = String(req.params.naptanId || '').trim().toUpperCase();
@@ -293,25 +275,16 @@ export class StationController {
         try {
             const station = RailStationService.get(naptanId);
             if (!station) return res.status(404).json({ error: "Station not found", message: `No National Rail station '${naptanId}'.`, naptanId });
-            // The board of the moment first (shared with the app's own request for
-            // it, so no extra call), so a station opened for the first time already
-            // knows its next few hours. A failed board still answers what is learned.
-            // A board not held is fetched only within an hourly allowance: anyone
-            // with the app's key could ask for cold stations one after another,
-            // each a National Rail call (PR #208 review).
-            if (PredictionCache.peekFresh(station.id, RailBoardService.MAX_AGE_MS) || reachFetches().take()) {
-                try { await RailBoardService.board(station.id); } catch { /* learned only */ }
-            }
-            const reach = await RailStationReach.get(station.id);
+            // From the timetable held in memory: no Firestore read, no National Rail call.
+            const reach = RailStationReach.get(station.id);
             // The suggestions, as search shows a station (its code, the Tube, an
             // airport, how far), big stations to change at first (owner,
             // 2026-12-25). Ranked from the thirty places the most trains go, not
             // only the busiest twelve, so a big junction fewer trains reach still shows.
-            const sizes = await RailStationReach.reachSizes(NationalRailSelection.suggestionPool(station.id, reach.weights));
             const top = NationalRailSelection.suggestions(station, reach.weights, twinModes, {
-                operatorsOf: id => RailStationOperators.cached(id),
+                operatorsOf: id => RailStationOperators.of(id),
                 modesNear: (st: RailStation) => RailInterchangeIndex.get(tflStops).modesNear(st),
-                reachSizeOf: id => sizes[id],
+                reachSizeOf: id => RailStationReach.sizeOf(id),
             });
             res.set('Cache-Control', 'private, max-age=600');
             return res.json({ id: station.id, crs: station.crs, ...reach, top });
@@ -626,14 +599,10 @@ export class StationController {
             }
             try {
                 const rows = NationalRailSelection.search(req.query, twinModes, {
-                    operatorsOf: id => RailStationOperators.cached(id),
+                    operatorsOf: id => RailStationOperators.of(id),
                     modesNear: st => RailInterchangeIndex.get(tflStops).modesNear(st),
-                    // Ranked with the sizes already read; the first results' sizes are
-                    // read in the background (once a day each), so the next letter typed
-                    // ranks with them too. Never waits on a read.
-                    reachSizeOf: id => RailStationReach.cachedSize(id),
+                    reachSizeOf: id => RailStationReach.sizeOf(id),
                 });
-                if (req.query.searchKey) void RailStationReach.reachSizes(rows.slice(0, 12).map(r => r.id)).catch(() => undefined);
                 return res.json(rows);
             } catch (error) {
                 console.error('Error searching rail stations:', error);
