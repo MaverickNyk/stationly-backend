@@ -116,7 +116,14 @@ decisions behind it. Exact shapes are in `docs/national-rail/CONTRACT.md`.
   about one read and a request none.
 - **Decision:** the SQLite table keeps its first name, `rail_learning`, so each
   server's copy and checkpoint carry over without a full read.
-  `GET /internal/rail-data` hands the copy to the apply script.
+  `GET /internal/rail-data` hands the copy to the apply script, only once the
+  syncing worker's Firestore sync has succeeded (503 after a failed one).
+- **PR #214 review:** the reread (`loadLocal`) is read-only (learning's
+  leftover rows are dropped once at boot) and swaps only when a record
+  differs (`copyDiffers`); the syncing worker never rereads after boot, as
+  its memory is ahead of SQLite while a write is in flight. `changedAt`
+  (changes after boot) lets the station list keep its last whole TfL pairs
+  for 15 minutes after a change (`RAIL_TWINS_SETTLE_MS`).
 
 ### `railSchedule.ts`, `railTimetable.ts`: reading the timetable
 - **What:** `railSchedule.ts` reads Network Rail's full CIF extract (JSON):
@@ -143,9 +150,11 @@ decisions behind it. Exact shapes are in `docs/national-rail/CONTRACT.md`.
 - **Decisions:** production only (`APP_ENV`, `RAIL_TIMETABLE_REMINDER`);
   `until` from the copy in memory, so a check reads nothing; one read and
   one write of `app_config/rail_timetable_reminder` claim each email, so no
-  two servers send it; a failed send is tried again the next hour. It
-  starts once production holds a timetable (the first
-  `ops/rail-timetable.sh prod`); before that there is no date.
+  two servers send it, and each claim's token lets only its sender give it
+  back or mark it sent; a failed send is tried again the next hour. `until`
+  is the date most stations hold. It starts once production holds a
+  timetable (the first `ops/rail-timetable.sh prod`); before that there is
+  no date.
 
 ### `railOperators.data.ts`: the companies list
 - **What:** code, name, livery colour, logo file and size, and `compact` (can

@@ -84,7 +84,7 @@ export interface Plan {
     calls: Call[] | null;
 }
 
-interface Assoc { main: string; assoc: string; tiploc: string; category: string; nextDay: boolean; start: string; end: string; days: string }
+interface Assoc { main: string; assoc: string; tiploc: string; category: string; nextDay: boolean; start: string; end: string; days: string; stp: string }
 
 export interface ScheduleRead {
     read: TimetableRead;
@@ -96,9 +96,9 @@ export interface ScheduleRead {
     window: string[];
     /**
      * Until when what was read stands: the date most permanent plans end, the
-     * next timetable change (the Saturday before it), at noon UTC. Between
-     * 35 and 235 days after the extract (inside railStationReach's 240-day
-     * trust, May to December being about 210); 90 days if no such date is found.
+     * next timetable change (the Saturday before it), at noon UTC. At most
+     * 235 days after the extract (inside railStationReach's 240-day trust,
+     * May to December being about 210); 90 days if no such date is found.
      */
     until: number;
     /** Timing locations in the extract, and those with a station code. */
@@ -147,6 +147,25 @@ export function pickPlan(plans: Plan[], date: string): Plan | undefined {
         if (p.stp === 'P' && !permanent) permanent = p;
     }
     return permanent;
+}
+
+/**
+ * The divides and joins of one pair of trains in force on [date]: the
+ * short-term ones (`O`, `N`) if any runs that day, else the permanent ones,
+ * each place and kind once. Short-term cancellations were left out when read,
+ * as for plans ([pickPlan]): engineering work does not undo the usual pattern.
+ */
+export function assocsInForce<T extends { stp: string; tiploc: string; category: string; nextDay: boolean; start: string; end: string; days: string }>(list: T[], date: string): T[] {
+    const running = list.filter(a => runsOn(a, date));
+    const short = running.filter(a => a.stp === 'O' || a.stp === 'N');
+    const chosen = short.length ? short : running.filter(a => a.stp === 'P');
+    const seen = new Set<string>();
+    return chosen.filter(a => {
+        const k = `${a.tiploc}|${a.category}|${a.nextDay}`;
+        if (seen.has(k)) return false;
+        seen.add(k);
+        return true;
+    });
 }
 
 /** The station for a timetable location, from its TIPLOC and its code. */
@@ -226,7 +245,7 @@ export async function readSchedule(
             const start = day(a.assoc_start_date), end = day(a.assoc_end_date);
             if (end < first || start > last) continue;
             const tiploc = String(a.location ?? '');
-            assocs.push({ main: String(a.main_train_uid), assoc: String(a.assoc_train_uid), tiploc, category, nextDay: ind === 'N', start, end, days: String(a.assoc_days ?? '') });
+            assocs.push({ main: String(a.main_train_uid), assoc: String(a.assoc_train_uid), tiploc, category, nextDay: ind === 'N', start, end, days: String(a.assoc_days ?? ''), stp: String(a.CIF_stp_indicator ?? '') });
             assocAt.add(tiploc);
         } else if (line.startsWith('{"TiplocV1"')) {
             const t = JSON.parse(line).TiplocV1;
@@ -264,13 +283,22 @@ export async function readSchedule(
         if (permanent && permanent.end > last) ends.set(permanent.end, (ends.get(permanent.end) ?? 0) + 1);
     }
 
-    // Divides and joins, on each date both trains run.
+    // Divides and joins, on each date both trains run: per pair of trains and
+    // date, the ones in force by [assocsInForce] (a short-term one over the
+    // permanent one, as for plans; PR #214 review).
     const links: Link[] = [];
+    const byPair = new Map<string, Assoc[]>();
     for (const a of assocs) {
+        const k = `${a.main}|${a.assoc}`;
+        const had = byPair.get(k);
+        if (had) had.push(a); else byPair.set(k, [a]);
+    }
+    for (const list of byPair.values()) {
         for (const d of window) {
-            if (!runsOn(a, d)) continue;
-            const main = `${a.main}|${d}`, other = `${a.assoc}|${a.nextDay ? addDays(d, 1) : d}`;
-            if (journeys.has(main) && journeys.has(other)) links.push({ tiploc: a.tiploc, category: a.category, main, assoc: other });
+            for (const a of assocsInForce(list, d)) {
+                const main = `${a.main}|${d}`, other = `${a.assoc}|${a.nextDay ? addDays(d, 1) : d}`;
+                if (journeys.has(main) && journeys.has(other)) links.push({ tiploc: a.tiploc, category: a.category, main, assoc: other });
+            }
         }
     }
 
@@ -278,7 +306,9 @@ export async function readSchedule(
     const made = madeAt || Date.now();
     const top = [...ends].sort((x, y) => y[1] - x[1] || x[0].localeCompare(y[0]))[0]?.[0];
     const noon = (d: string) => Date.parse(`${d}T12:00:00Z`);
-    const until = top ? Math.min(Math.max(noon(top), made + 35 * DAY_MS), made + MAX_UNTIL_AFTER_EXTRACT_DAYS * DAY_MS) : made + 90 * DAY_MS;
+    // No lower bound: an extract made shortly before a change ends at that
+    // change, not weeks past it (PR #214 review; `top` is always after the window).
+    const until = top ? Math.min(noon(top), made + MAX_UNTIL_AFTER_EXTRACT_DAYS * DAY_MS) : made + 90 * DAY_MS;
     return {
         read, madeAt, type, window, until,
         locations: { all: locations, withCode: crsOf.size },

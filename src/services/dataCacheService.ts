@@ -39,8 +39,10 @@ export class DataCacheService {
             const shouldSync = isMasterInstance && isProductionOrStaging;
 
             if (shouldSync) {
+                this.syncs = true;
                 try {
                     await this.syncWithFirestore();
+                    this.syncedOnce = true;
                     console.log("CACHE: ✅ Delta Sync completed.");
                 } catch (syncErr) {
                     console.warn("CACHE: ⚠️ Firestore sync failed (quota likely), continuing with local data.");
@@ -57,6 +59,27 @@ export class DataCacheService {
         } catch (err) {
             console.error("CACHE: ❌ Initialization failed:", err);
         }
+    }
+
+    /** This worker reads Firestore (instance 0 in production and staging). */
+    private static syncs = false;
+    /** This worker's Firestore sync has succeeded since it started. */
+    private static syncedOnce = false;
+
+    /**
+     * Whether this worker's rail data is the whole, current copy, for
+     * `GET /internal/rail-data`: the syncing worker once its Firestore sync
+     * has succeeded (isReady is also true after a failed one, quota for one,
+     * which leaves an old copy); another worker once ready, rereading the
+     * syncing worker's SQLite first ([railDataFollows]). PR #214 review.
+     */
+    static railDataSynced(): boolean {
+        return this.isReady && (!this.syncs || this.syncedOnce);
+    }
+
+    /** Whether this worker follows another's SQLite copy (so rereads it before answering), rather than syncing itself. */
+    static railDataFollows(): boolean {
+        return !this.syncs;
     }
 
     /**
@@ -131,7 +154,8 @@ export class DataCacheService {
         // National Rail stations: their own table and index, never `stations`.
         const localRail = await LocalDbService.all<{ id: string, raw_data: string }>('SELECT id, raw_data FROM rail_stations');
         RailStationService.replaceAll(localRail.map(r => JSON.parse(r.raw_data)));
-        await RailDataReplica.loadLocal();
+        await RailDataReplica.dropLeftovers();
+        await RailDataReplica.loadLocal(true);
 
         // Line statuses are deliberately NOT loaded here: they are memory-only
         // and arrive from the Syncer's push (or the TfL fallback) after boot.

@@ -31,7 +31,6 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import * as zlib from 'zlib';
-import * as readline from 'readline';
 import { buildRailStations, RailStationSource } from '../services/railStationBuilder';
 import { RailStationService } from '../services/railStationService';
 import { readSchedule, ScheduleRead } from '../services/nationalRail/railSchedule';
@@ -63,10 +62,32 @@ function arg(name: string): string | undefined {
     return i > 0 ? process.argv[i + 1] : undefined;
 }
 
-function linesOf(file: string): AsyncIterable<string> {
-    let input: NodeJS.ReadableStream = fs.createReadStream(file);
-    if (file.endsWith('.gz')) input = input.pipe(zlib.createGunzip());
-    return readline.createInterface({ input, crlfDelay: Infinity });
+/**
+ * The file's lines, gunzipped when it ends in .gz. A read or gunzip error
+ * (a cut-short download, a file that cannot be read) rejects the loop that
+ * reads them, so it reaches main()'s catch rather than ending the process
+ * from a stream nobody listens to (PR #214 review).
+ */
+export async function* linesOf(file: string): AsyncGenerator<string> {
+    const input = fs.createReadStream(file);
+    let text: import('stream').Readable = input;
+    if (file.endsWith('.gz')) {
+        const gunzip = zlib.createGunzip();
+        input.on('error', e => gunzip.destroy(e));
+        text = input.pipe(gunzip);
+    }
+    text.setEncoding('utf8');
+    let rest = '';
+    try {
+        for await (const chunk of text as AsyncIterable<string>) {
+            const parts = (rest + chunk).split('\n');
+            rest = parts.pop() ?? '';
+            for (const line of parts) yield line.endsWith('\r') ? line.slice(0, -1) : line;
+        }
+        if (rest) yield rest.endsWith('\r') ? rest.slice(0, -1) : rest;
+    } finally {
+        input.destroy();
+    }
 }
 
 /** A place in the timetable with passengers and a station code that our list does not have, nor lists as not National Rail. */
@@ -104,6 +125,8 @@ export function stationCheck(s: ScheduleRead, ours: Array<{ id: string; crs: str
 export function refusal(s: ScheduleRead, stations: number): string | null {
     const { read } = s;
     if (s.type !== 'full') return `this extract is '${s.type || 'unknown'}', not 'full': use CIF_ALL_FULL_DAILY_toc-full`;
+    // No header date: the window and every stamp would be guessed (PR #214 review).
+    if (!(s.madeAt > 0)) return 'the extract has no date in its header (JsonTimetableV1): download it again';
     if (read.days.length < s.window.length * 0.9) return `only ${read.days.length} of ${s.window.length} dates read whole`;
     const fewest = read.days.reduce((sum, d) => sum + MIN_JOURNEYS * USUAL_SHARE[dayType(d)], 0);
     if (read.journeys < fewest) return `only ${read.journeys} trains over ${read.days.length} days, at least ${Math.round(fewest)} expected`;

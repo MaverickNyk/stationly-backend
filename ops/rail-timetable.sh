@@ -45,7 +45,7 @@ shift || true
 FILE=""; YES=0; IGNORE_NEW=0
 while [ $# -gt 0 ]; do
     case "$1" in
-        --file) FILE="${2:-}"; shift 2 ;;
+        --file) [ -n "${2:-}" ] || { echo "--file needs a file: ops/rail-timetable.sh staging --file <cif.json.gz>" >&2; exit 2; }; FILE="$2"; shift 2 ;;
         --yes) YES=1; shift ;;
         --ignore-new-stations) IGNORE_NEW=1; shift ;;
         *) echo "unknown option: $1" >&2; exit 2 ;;
@@ -73,6 +73,7 @@ KEY="${KEY/#\~/$HOME}"
 [ -n "$KEY" ] && [ -n "$HOST" ] && [ -f "$KEY" ] || die "could not read the ssh key and host from $CONNECT"
 # -n: never read this script's input (it would swallow the answer to "Type yes").
 SSH=(ssh -n -i "$KEY" -o BatchMode=yes -o ConnectTimeout=20 "$HOST")
+SCP=(scp -q -i "$KEY" -o BatchMode=yes -o ConnectTimeout=20)
 remote() { "${SSH[@]}" "cd ~/stationly-backend && $*"; }
 
 # ── Staging: build from the newest file ───────────────────────────────────────
@@ -94,8 +95,10 @@ if [ "$ENV_NAME" = "staging" ]; then
     rm -f "$BUILT"
     node --max-old-space-size=3000 dist/scripts/buildRailTimetable.js --file "$FILE" --out "$BUILT" || die "the build refused this file (see above): nothing loaded"
     DATA_NAME="$(node -e 'const d=require(process.argv[1]); console.log(`rail-timetable-${new Date(d.madeAt).toISOString().slice(0,10)}.json`)' "$BUILT")"
-    DATA="$OUT_DIR/$DATA_NAME"
-    mv "$BUILT" "$DATA"
+    # Kept as latest-build.json until it is loaded: a run that stops (new
+    # stations, a "no") leaves the file staging was loaded with, and its
+    # checksum in applied-staging.json, as they were (PR #214 review).
+    DATA="$BUILT"
 
     NEW_COUNT="$(node -e 'const d=require(process.argv[1]); console.log((d.stationCheck?.newCodes??[]).length)' "$DATA")"
     if [ "$NEW_COUNT" != "0" ] && [ "$IGNORE_NEW" = "0" ]; then
@@ -145,6 +148,8 @@ remote 'test -f dist/scripts/applyRailTimetable.js' || die "the server's backend
 # and a different list is refused there: production's deploy leaves src/ out, so there is no file to compare.
 # The project this server's key is for, read the way the write reads it (.env's FIREBASE_KEY_PATH included).
 PROJECT="$(remote 'node dist/scripts/applyRailTimetable.js --which-project' | tail -1)" || die "could not read which project the $ENV_NAME server's key is for"
+# A Firestore project id, nothing else (it goes into remote commands; an empty one would pass the staging check).
+[[ "$PROJECT" =~ ^[a-z][a-z0-9-]{4,}$ ]] || die "unexpected project id '$PROJECT' from the $ENV_NAME server's key"
 PROD_FLAG=""
 if [ "$ENV_NAME" = "prod" ]; then
     [[ "$PROJECT" == *prod* ]] || die "the production server's key is for '$PROJECT', not production"
@@ -153,7 +158,7 @@ else
     [[ "$PROJECT" != *prod* ]] || die "the staging server's key is for '$PROJECT', which looks like production"
 fi
 "${SSH[@]}" 'mkdir -p ~/stationly-backend/data/rail-timetable'
-scp -q -i "$KEY" -o BatchMode=yes "$DATA" "$HOST:stationly-backend/data/rail-timetable/$DATA_NAME"
+"${SCP[@]}" "$DATA" "$HOST:stationly-backend/data/rail-timetable/$DATA_NAME"
 say "Uploaded $DATA_NAME (timetable until $UNTIL) to project $PROJECT"
 
 # ── Dry run, ask, write, wait ─────────────────────────────────────────────────
@@ -175,14 +180,14 @@ if [ "$WRITES" != "0" ]; then
     # What was there before, kept on this Mac too: production's next deploy clears the server's data/ folder.
     BEFORE="$(remote "ls -t data/rail-timetable/before-$PROJECT-*.json 2>/dev/null | head -1" || true)"
     if [ -n "$BEFORE" ]; then
-        scp -q -i "$KEY" -o BatchMode=yes "$HOST:stationly-backend/$BEFORE" "$OUT_DIR/" && say "What was there before is saved in $OUT_DIR/$(basename "$BEFORE") (a record; to undo, load the right timetable file again)"
+        "${SCP[@]}" "$HOST:stationly-backend/$BEFORE" "$OUT_DIR/" && say "What was there before is saved in $OUT_DIR/$(basename "$BEFORE") (a record; to undo, load the right timetable file again)"
     fi
     say "Waiting for the backend to hold what was written"
     for i in $(seq 1 20); do
         sleep 30
-        LEFT="$(dry | sed -n 's/.*would write \([0-9]*\) records.*/\1/p' | tail -1 || true)"
+        LEFT="$(dry 2>/dev/null | sed -n 's/.*would write \([0-9]*\) records.*/\1/p' | tail -1 || true)"
         [ "$LEFT" = "0" ] && break
-        echo "    $LEFT still to arrive"
+        if [ -n "$LEFT" ]; then echo "    $LEFT still to arrive"; else echo "    the dry run did not answer this time; trying again"; fi
     done
     [ "${LEFT:-}" = "0" ] || die "the backend does not hold it all yet after 10 minutes: run the dry run again later"
 else
@@ -190,6 +195,9 @@ else
 fi
 
 if [ "$ENV_NAME" = "staging" ]; then
+    # Loaded: now it takes its dated name, and becomes what production gets.
+    mv "$BUILT" "$OUT_DIR/$DATA_NAME"
+    DATA="$OUT_DIR/$DATA_NAME"
     node -e 'const fs=require("fs"); fs.writeFileSync(process.argv[1], JSON.stringify({file: process.argv[2], sha256: process.argv[3], at: Date.now(), until: process.argv[4], source: process.argv[5], sourceSaved: Number(process.argv[6]) * 1000}, null, 1))' \
         "$MARK_STAGING" "$DATA_NAME" "$(shasum -a 256 "$DATA" | cut -d' ' -f1)" "$UNTIL" "$(basename "$FILE")" "$(stat -f %m "$FILE")"
     say "Staging holds the timetable until $UNTIL. Check the staging app (station settings, \"Where are you going?\"), then run: ops/rail-timetable.sh prod"

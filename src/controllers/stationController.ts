@@ -8,6 +8,7 @@ import { isRailMode, RailStation } from '../models/railStation';
 import { NationalRailSelection } from '../services/nationalRailSelection';
 import { RailBoardService, RailUnavailableError, RailUnknownStationError } from '../services/nationalRail/railBoardService';
 import { RailIndexTwins, RailStationService } from '../services/railStationService';
+import { RailDataReplica } from '../services/nationalRail/railDataReplica';
 import { RailInterchangeIndex, TflStop } from '../services/nationalRail/railInterchange';
 import { RailStationOperators } from '../services/nationalRail/railStationOperators';
 import { RailStationReach } from '../services/nationalRail/railStationReach';
@@ -61,6 +62,21 @@ const tflStops = (): TflStop[] => DataCacheService.getAllStations().map(t => ({
  * once a build of the TfL stops and of the stations (`RailInterchange.twinIds`).
  */
 let railTwinsMemo: { key: string; map: Map<string, string[]> } | null = null;
+
+/**
+ * How long after a change to the stations' companies the list waits before
+ * using them: longer than one timetable apply (seconds to minutes) and than a
+ * worker that does not sync takes to reread SQLite (10 minutes). Until then
+ * the last whole list is served, or none (PR #214 review: production's first
+ * apply comes in several batches, and a phone keeps a list with pairs a week).
+ */
+export const RAIL_TWINS_SETTLE_MS = 15 * 60_000;
+
+/** Whether the pairs may be worked out again now: no change to the companies for [RAIL_TWINS_SETTLE_MS]. */
+export function railTwinsSettled(changedAt: number, now: number): boolean {
+    return changedAt === 0 || now - changedAt >= RAIL_TWINS_SETTLE_MS;
+}
+
 function railIndexTwins(): RailIndexTwins | undefined {
     const interchange = RailInterchangeIndex.get(tflStops);
     // TfL's stops not loaded yet (a worker starting): the plain list. Phones keep
@@ -72,6 +88,13 @@ function railIndexTwins(): RailIndexTwins | undefined {
     // out, and phones keep the list (PR #208 review).
     if (RailStationOperators.size() === 0) return undefined;
     const key = `${RailInterchangeIndex.builtKey()}|${RailStationService.versionKey()}|${RailStationOperators.stamp()}`;
+    // A timetable being applied: keep the last whole list, or none yet (the
+    // plain list, kept five minutes by phones' servers and an hour by phones).
+    if (railTwinsMemo?.key !== key && !railTwinsSettled(RailDataReplica.changedAt(), Date.now())) {
+        if (!railTwinsMemo) return undefined;
+        const held = railTwinsMemo.map;
+        return { key: railTwinsMemo.key, of: id => held.get(id) };
+    }
     if (railTwinsMemo?.key !== key) {
         // Only where a company other than TfL's own calls (owner, 2026-12-26):
         // Clapham High Street's trains are all London Overground, so "National

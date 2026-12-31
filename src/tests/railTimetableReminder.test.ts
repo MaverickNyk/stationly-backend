@@ -5,7 +5,7 @@
  */
 import assert from 'assert';
 import {
-    londonAt, dueAt, slotAt, untilOf, reminderOn, reminderEmail, RailTimetableReminder, ReminderStore,
+    londonAt, dueAt, slotAt, untilOf, reminderOn, reminderEmail, RailTimetableReminder, ReminderStore, stillMine,
     FIRST_DAYS_BEFORE, EVERY_DAYS,
 } from '../services/nationalRail/railTimetableReminder';
 
@@ -24,22 +24,24 @@ const DAY = 86_400_000;
 const UNTIL = Date.parse('2027-05-15T12:00:00Z');
 const at = (iso: string) => Date.parse(iso);
 
-/** A fake claim store: one record, like app_config/rail_timetable_reminder. */
+/** A fake claim store: one record, like app_config/rail_timetable_reminder, with the same rules as firestoreStore. */
 function fakeStore() {
     let doc: any = null;
+    let n = 0;
     const calls = { claim: 0, release: 0, sent: 0 };
     const store: ReminderStore = {
         async claim(until, slot, now) {
             calls.claim++;
             const had = doc;
-            if (had && had.until === until && had.slot >= slot) return { ok: false, previous: had };
-            doc = { until, slot, claimedAt: now };
-            return { ok: true, previous: had };
+            if (had && had.until === until && had.slot >= slot) return { ok: false, token: '', previous: had };
+            const token = `t${++n}`;
+            doc = { until, slot, claimedAt: now, token };
+            return { ok: true, token, previous: had };
         },
-        async release(previous) { calls.release++; doc = previous; },
-        async sent(until, slot, to, now) { calls.sent++; doc = { ...doc, sentAt: now, to }; },
+        async release(claim) { calls.release++; if (stillMine(doc, claim.token)) doc = claim.previous; },
+        async sent(claim, to, now) { calls.sent++; if (stillMine(doc, claim.token)) doc = { ...doc, sentAt: now, to }; },
     };
-    return { store, calls, get doc() { return doc; } };
+    return { store, calls, get doc() { return doc; }, set doc(d: any) { doc = d; } };
 }
 const reach = (until: number) => [{ tt: { until } }, { tt: { until } }];
 
@@ -70,9 +72,16 @@ test('weekly across the change to winter time keeps 09:00 London', () => {
     assert.strictEqual(slotAt(autumn, at('2027-11-06T09:00:00Z')), 2);
 });
 
-test('the end date is the latest any station holds; deleted and broken records count for nothing', () => {
+test('the end date is the one most stations hold; deleted and broken records count for nothing', () => {
     assert.strictEqual(untilOf([]), null);
-    assert.strictEqual(untilOf([{ tt: { until: 5 } }, { tt: { until: 9 } }, { tt: { until: 99 }, deleted: true }, { tt: { until: 'x' } }, {}]), 9);
+    assert.strictEqual(untilOf([{ tt: { until: 5 } }, { tt: { until: 9 } }, { tt: { until: 99 }, deleted: true }, { tt: { until: 'x' } }, {}]), 9, 'a tie: the later');
+    const now = at('2027-05-16T09:00:00Z'); // the day after the change, the new one being loaded
+    const many = (u: number, k: number) => Array.from({ length: k }, () => ({ tt: { until: u } }));
+    const next = Date.parse('2027-12-11T12:00:00Z');
+    assert.strictEqual(untilOf([...many(UNTIL, 10), ...many(next, 3)], now), UNTIL, 'a new timetable a third applied: not loaded yet (PR #214 review)');
+    assert.strictEqual(untilOf([...many(UNTIL, 3), ...many(next, 10)], now), next, 'most stations have the new one: loaded');
+    assert.strictEqual(untilOf([...many(UNTIL, 10), { tt: { until: now + 5000 * DAY } }], now), UNTIL, 'a stray far-off date cannot silence it');
+    assert.strictEqual(untilOf([{ tt: { until: now + 5000 * DAY } }], now), null, 'nothing within the 240-day trust');
 });
 
 test('production only, unless RAIL_TIMETABLE_REMINDER says', () => {
@@ -113,6 +122,21 @@ test('a failed send is put back and tried again', async () => {
     assert.strictEqual(await RailTimetableReminder.check(at('2027-04-24T10:00:00Z'), 'a@b', f.store, send, reach(UNTIL)), 'sent');
 });
 
+test('a slow send never undoes or marks a newer claim (PR #214 review)', async () => {
+    RailTimetableReminder.reset();
+    const f = fakeStore();
+    // The send fails after another server has already claimed the next email.
+    const send = async () => { f.doc = { until: UNTIL, slot: 1, claimedAt: 1, token: 'other' }; throw new Error('timed out'); };
+    assert.strictEqual(await RailTimetableReminder.check(at('2027-04-24T09:00:00Z'), 'a@b', f.store, send, reach(UNTIL)), 'failed');
+    assert.deepStrictEqual(f.doc, { until: UNTIL, slot: 1, claimedAt: 1, token: 'other' }, 'the newer claim stays');
+    // A send that succeeds after a newer claim does not roll it back either.
+    RailTimetableReminder.reset();
+    const g = fakeStore();
+    const late = async () => { g.doc = { until: UNTIL, slot: 1, claimedAt: 2, token: 'newer' }; };
+    assert.strictEqual(await RailTimetableReminder.check(at('2027-04-24T09:00:00Z'), 'a@b', g.store, late, reach(UNTIL)), 'sent');
+    assert.deepStrictEqual(g.doc, { until: UNTIL, slot: 1, claimedAt: 2, token: 'newer' }, 'not marked over, not rolled back');
+});
+
 test('a newer timetable stops the reminders until three weeks before its own end', async () => {
     RailTimetableReminder.reset();
     const f = fakeStore();
@@ -134,8 +158,9 @@ test('the email: dated, the steps, the commands, no dashes', () => {
         assert.ok(before.html.includes(s), `html: ${s}`);
     }
     assert.ok(!/[\u2013\u2014]/.test(before.text + before.html + before.subject), 'no en or em dashes (support voice)');
-    assert.match(reminderEmail(UNTIL, at('2027-05-15T08:00:00Z')).subject, /ends today/);
-    assert.match(reminderEmail(UNTIL, at('2027-05-14T08:00:00Z')).subject, /ends tomorrow/);
+    assert.strictEqual(reminderEmail(UNTIL, at('2027-05-15T08:00:00Z')).subject, 'National Rail timetable ends today: load the new one');
+    assert.strictEqual(reminderEmail(UNTIL, at('2027-05-14T08:00:00Z')).subject, 'National Rail timetable ends tomorrow: load the new one');
+    assert.ok(before.text.includes('deploy the backend, run seedRailStations.ts'), 'new stations: the backend deployed before the seed');
     const after = reminderEmail(UNTIL, at('2027-05-22T08:00:00Z'));
     assert.match(after.subject, /ended on Saturday 15 May 2027/);
     assert.match(after.text, /no longer greys out/);

@@ -4,10 +4,14 @@
  * changed (applyRailTimetable.ts). Pure: a small extract, no Firestore.
  */
 import assert from 'assert';
-import { readSchedule, windowFrom, pickPlan, runsOn, stationOf, Plan } from '../services/nationalRail/railSchedule';
+import * as fs from 'fs';
+import * as os from 'os';
+import * as path from 'path';
+import * as zlib from 'zlib';
+import { readSchedule, windowFrom, pickPlan, runsOn, stationOf, assocsInForce, Plan } from '../services/nationalRail/railSchedule';
 import { timetableComplete, MAX_UNTIL_DAYS } from '../services/nationalRail/railStationReach';
 import { CRS_ALIAS, MAX_UNTIL_AFTER_EXTRACT_DAYS } from '../services/nationalRail/railSchedule';
-import { recordsOf, refusal as buildRefusal, DATA_KIND, RailTimetableData, stationCheck, notRailIds } from '../scripts/buildRailTimetable';
+import { recordsOf, refusal as buildRefusal, DATA_KIND, RailTimetableData, stationCheck, notRailIds, linesOf } from '../scripts/buildRailTimetable';
 import { planFor, shapeOf, refusal as applyRefusal, batchesOf, BATCH_FIELDS } from '../scripts/applyRailTimetable';
 
 let passed = 0, failed = 0;
@@ -224,6 +228,59 @@ test("the not-National-Rail list holds the timetable's Metro, tram, Underground 
     for (const id of ['9100SGOS', '9100SHEFCAT', '9100TRNHMGN', '9100PARISND', '9100GTHLAND', '9100AIRP']) assert.ok(ids.has(id), id);
     assert.ok(!ids.has('9100ABDARAR'), "Aberdare's platform is ours, not listed");
     assert.throws(() => notRailIds('/nonexistent/notNationalRail.json'));
+});
+
+test('divides and joins: a short-term one replaces the permanent one that day, each place once (PR #214 review)', () => {
+    const a = (stp: string, tiploc: string, o: { start?: string; end?: string; days?: string } = {}) =>
+        ({ stp, tiploc, category: 'VV', nextDay: false, start: o.start ?? '2027-01-01', end: o.end ?? '2027-05-15', days: o.days ?? '1111111' });
+    const p = a('P', 'EDB2'), dup = a('P', 'EDB2'), o = a('O', 'EDB1', { start: '2027-01-10', end: '2027-01-16' });
+    assert.deepStrictEqual(assocsInForce([p, dup, o], '2027-01-05'), [p], 'the permanent one, once');
+    assert.deepStrictEqual(assocsInForce([p, dup, o], '2027-01-12'), [o], 'that week it divides at EDB1 instead');
+    assert.deepStrictEqual(assocsInForce([a('N', 'EDB2')], '2027-01-12').length, 1, 'a short-term one with no permanent one');
+    assert.deepStrictEqual(assocsInForce([p], '2027-06-01'), [], 'not in force');
+});
+
+test('reading: an overlay copying a divide is not counted twice', async () => {
+    const lines = extract();
+    const overlay = JSON.stringify({ JsonAssociationV1: { main_train_uid: 'T1', assoc_train_uid: 'T2', assoc_start_date: '2026-12-13T00:00:00Z', assoc_end_date: '2027-05-15T00:00:00Z', assoc_days: '1111111', category: 'VV', date_indicator: 'S', location: 'EDB2', CIF_stp_indicator: 'O' } });
+    lines.splice(2, 0, overlay);
+    const s = await readSchedule(lines, find);
+    assert.strictEqual(s.read.associations.seen, 28, 'once a day, as before the overlay');
+    assert.strictEqual(s.read.associations.used, 28);
+});
+
+test('until: an extract made shortly before a change ends at the change, never weeks past it (PR #214 review)', async () => {
+    const lines = [HEADER, tiploc('AAA', 'AAA'), schedule('T1', { end: '2027-01-10', calls: [loc('AAA', { dep: '1000' }), loc('BBB', { arr: '1100' })] }), JSON.stringify({ EOF: true })];
+    const s = await readSchedule(lines, find, { window: ['2027-01-04', '2027-01-05'] });
+    assert.strictEqual(new Date(s.until).toISOString(), '2027-01-10T12:00:00.000Z', 'the change itself (the old rule held it to 35 days after the extract)');
+});
+
+test("the build reads gzipped lines, and a cut-short file is an error the build catches (PR #214 review)", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'railtt-'));
+    try {
+        const whole = path.join(dir, 'whole.json.gz');
+        fs.writeFileSync(whole, zlib.gzipSync('one\r\ntwo\nthree'));
+        const got: string[] = [];
+        for await (const l of linesOf(whole)) got.push(l);
+        assert.deepStrictEqual(got, ['one', 'two', 'three']);
+        const cut = path.join(dir, 'cut.json.gz');
+        const gz = zlib.gzipSync('x'.repeat(100_000) + '\n' + 'y'.repeat(100_000));
+        fs.writeFileSync(cut, gz.subarray(0, Math.floor(gz.length / 2)));
+        await assert.rejects(async () => { for await (const _ of linesOf(cut)) { /* read */ } }, /unexpected end|incorrect header|Z_BUF_ERROR|end of file/i);
+        await assert.rejects(async () => { for await (const _ of linesOf(path.join(dir, 'missing.json.gz'))) { /* read */ } }, /ENOENT/);
+    } finally {
+        fs.rmSync(dir, { recursive: true, force: true });
+    }
+});
+
+test('build refuses an extract with no date in its header (PR #214 review)', async () => {
+    const s = await readSchedule(extract(), find);
+    assert.match(buildRefusal({ ...s, madeAt: 0 }, 10)!, /no date/);
+});
+
+test("apply: a field beside `until` in `tt` is a change too, as the record's comment says (PR #214 review)", () => {
+    assert.notStrictEqual(shapeOf('railStationReach', { to: {}, n: {}, tt: { until: 9, weekday: 3 } }), shapeOf('railStationReach', { to: {}, n: {}, tt: { until: 9 } }));
+    assert.strictEqual(shapeOf('railStationReach', { to: {}, n: {}, tt: { until: 9 }, lastUpdatedTime: 1 }), shapeOf('railStationReach', { to: {}, n: {}, tt: { until: 9 }, lastUpdatedTime: 2 }), 'times still left out');
 });
 
 Promise.all(pending).then(() => {

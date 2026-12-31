@@ -25,8 +25,10 @@
  * The steps the email gives are docs/national-rail/OPERATIONS.md, "Station
  * companies and destinations", and ops/rail-timetable.sh.
  */
+import { randomUUID } from 'crypto';
 import type { Firestore, Transaction } from 'firebase-admin/firestore';
 import { RailDataReplica } from './railDataReplica';
+import { MAX_UNTIL_DAYS } from './railStationReach';
 
 const DAY_MS = 86_400_000;
 /** Days before `until` the first email goes. */
@@ -72,13 +74,24 @@ export function slotAt(until: number, now: number): number | null {
     return slot;
 }
 
-/** The timetable's `until` in the copy in memory: the latest any station holds, or null when there is none. */
-export function untilOf(reach: Iterable<any>): number | null {
-    let best: number | null = null;
+/**
+ * The timetable's `until` in the copy in memory: the one most stations hold
+ * (the later on a tie), or null when there is none. Most, not the latest, so
+ * one stray record cannot silence the reminder, and a timetable half applied
+ * (the first batches written, the rest not) does not count as loaded until
+ * most stations have it. Dates over [MAX_UNTIL_DAYS] past [now] are left out,
+ * as timetableComplete leaves them out (PR #214 review).
+ */
+export function untilOf(reach: Iterable<any>, now: number = Date.now()): number | null {
+    const counts = new Map<number, number>();
+    const furthest = now + MAX_UNTIL_DAYS * DAY_MS;
     for (const doc of reach) {
-        const u = doc?.deleted === true ? NaN : Number(doc?.tt?.until);
-        if (Number.isFinite(u) && u > 0 && (best === null || u > best)) best = u;
+        if (doc?.deleted === true) continue;
+        const u = Number(doc?.tt?.until);
+        if (Number.isFinite(u) && u > 0 && u <= furthest) counts.set(u, (counts.get(u) ?? 0) + 1);
     }
+    let best: number | null = null, most = 0;
+    for (const [u, n] of counts) if (n > most || (n === most && best !== null && u > best)) { best = u; most = n; }
     return best;
 }
 
@@ -108,7 +121,7 @@ export function reminderEmail(until: number, now: number, test = false): Reminde
     const inWords = daysLeft === 0 ? 'today' : daysLeft === 1 ? 'tomorrow' : `in ${daysLeft} days`;
     const subject = `${test ? '[Test] ' : ''}${ended
         ? `National Rail timetable ended on ${when}: load the new one`
-        : `National Rail timetable ends ${daysLeft <= 1 ? inWords : `on ${when}`}: load the new one then`}`;
+        : daysLeft <= 1 ? `National Rail timetable ends ${inWords}: load the new one` : `National Rail timetable ends on ${when}: load the new one then`}`;
     const lead = ended
         ? `The National Rail timetable Stationly reads ended on ${when}. Until the new one is loaded, the app no longer greys out stations as "No direct trains" in "Where are you going?", and only hints.`
         : `The National Rail timetable Stationly reads ends on ${when}, ${inWords}. Load the new one on or soon after that day: a file downloaded before then still holds the old timetable's trains.`;
@@ -116,7 +129,7 @@ export function reminderEmail(until: number, now: number, test = false): Reminde
         ['Download the timetable', `On raildata.org.uk, open "NWR Schedule" (Network Rail), then Data files, and download the newest CIF_ALL_FULL_DAILY_toc-full.json.gz (about 140 MB). Take one made on or after ${when}: it reads the four weeks after the day it was made. Keep it zipped.`],
         ['Put it in the folder', 'Move it into the nr-timetable folder next to the stationly-backend folder (Stationly/nr-timetable). The newest file there is the one used.'],
         ['Load it on staging', 'In stationly-backend, run: ops/rail-timetable.sh staging. It builds the data on your Mac (no Firestore, no National Rail calls), checks the stations, uploads it, shows what would change and asks before writing. Only stations that changed are written.'],
-        ['If it stops for new stations', 'It lists codes the timetable has that our station list does not. For a real new station: add it with refreshRailStations.ts --add <code>, then makeRailCrsIndex.ts for the Syncer, seedRailStations.ts --write on each environment, and deploy the Syncer. For a stop that is not National Rail (Metro, tram, heritage): add it to src/data/nationalRail/notNationalRail.json. Then run the load again.'],
+        ['If it stops for new stations', 'It lists codes the timetable has that our station list does not. For a real new station: add it with refreshRailStations.ts --add <code>, then makeRailCrsIndex.ts for the Syncer, deploy the backend, run seedRailStations.ts --write on each environment, and deploy the Syncer. For a stop that is not National Rail (Metro, tram, heritage): add it to src/data/nationalRail/notNationalRail.json. Then run the load again.'],
         ['Check the staging app', 'Station settings show each station\'s companies, and "Where are you going?" suggests where its trains go. Try a few big stations and one you know changed.'],
         ['Load it on production', 'Run: ops/rail-timetable.sh prod. It applies exactly the data staging was checked with, again only the stations that changed. Then this reminder stops until three weeks before the next timetable change.'],
     ];
@@ -134,15 +147,21 @@ export function reminderEmail(until: number, now: number, test = false): Reminde
     return { subject, html, text };
 }
 
+/** A claim taken: [token] names it, so only its taker gives it back or marks it sent. */
+export interface ReminderClaim { ok: boolean; token: string; previous: any }
+
 /** Where the claim is kept: Firestore in the server, a fake in tests. */
 export interface ReminderStore {
-    /** Takes email [slot] for [until]; false when it is already taken. Returns what was there, to put back if the send fails. */
-    claim(until: number, slot: number, now: number): Promise<{ ok: boolean; previous: any }>;
-    /** Puts back what was there before a failed send. */
-    release(previous: any): Promise<void>;
-    /** Records the send. */
-    sent(until: number, slot: number, to: string, now: number): Promise<void>;
+    /** Takes email [slot] for [until]; ok false when it is already taken. Returns what was there, to put back if the send fails. */
+    claim(until: number, slot: number, now: number): Promise<ReminderClaim>;
+    /** Puts back what was there before a failed send, only if the claim is still [claim]'s (a newer one is left alone). */
+    release(claim: ReminderClaim): Promise<void>;
+    /** Records the send on [claim], only if the claim is still its own. */
+    sent(claim: ReminderClaim, to: string, now: number): Promise<void>;
 }
+
+/** Whether the stored claim [had] is still the one [token] took. */
+export const stillMine = (had: any, token: string) => !!had && had.token === token;
 
 export function firestoreStore(): ReminderStore {
     // Imported here so tests and offline scripts never load Firebase.
@@ -152,12 +171,23 @@ export function firestoreStore(): ReminderStore {
         claim: (until, slot, now) => db().runTransaction(async (tx: Transaction) => {
             const snap = await tx.get(ref());
             const had = snap.exists ? snap.data() : null;
-            if (had && had.until === until && Number(had.slot) >= slot) return { ok: false, previous: had };
-            tx.set(ref(), { until, slot, claimedAt: now });
-            return { ok: true, previous: had };
+            if (had && had.until === until && Number(had.slot) >= slot) return { ok: false, token: '', previous: had };
+            const token = randomUUID();
+            tx.set(ref(), { until, slot, claimedAt: now, token });
+            return { ok: true, token, previous: had };
         }),
-        release: async previous => { if (previous) await ref().set(previous); else await ref().delete(); },
-        sent: async (until, slot, to, now) => { await ref().set({ until, slot, sentAt: now, to }, { merge: true }); },
+        // Both in a transaction and only on the claim this caller took: a slow
+        // send must not undo or roll back a newer claim (PR #214 review).
+        release: claim => db().runTransaction(async (tx: Transaction) => {
+            const snap = await tx.get(ref());
+            if (!stillMine(snap.exists ? snap.data() : null, claim.token)) return;
+            if (claim.previous) tx.set(ref(), claim.previous); else tx.delete(ref());
+        }),
+        sent: (claim, to, now) => db().runTransaction(async (tx: Transaction) => {
+            const snap = await tx.get(ref());
+            if (!stillMine(snap.exists ? snap.data() : null, claim.token)) return;
+            tx.set(ref(), { sentAt: now, to }, { merge: true });
+        }),
     };
 }
 
@@ -188,7 +218,7 @@ export class RailTimetableReminder {
      */
     static async check(now: number, to: string, store: ReminderStore, send: SendEmail,
         reach: Iterable<any> = RailDataReplica.docs.railStationReach.values()): Promise<'none' | 'done' | 'taken' | 'sent' | 'failed'> {
-        const until = untilOf(reach);
+        const until = untilOf(reach, now);
         if (until === null) return 'none';
         const slot = slotAt(until, now);
         if (slot === null) return 'none';
@@ -199,11 +229,11 @@ export class RailTimetableReminder {
         try {
             await send(to, reminderEmail(until, now));
         } catch (e: any) {
-            await store.release(claim.previous).catch(() => undefined);
+            await store.release(claim).catch(() => undefined);
             console.warn(`RAIL_TT_REMINDER: ⚠️ email ${slot} for ${untilDay(until)} not sent, retried next hour: ${e?.message ?? e}`);
             return 'failed';
         }
-        await store.sent(until, slot, to, now).catch(() => undefined);
+        await store.sent(claim, to, now).catch(() => undefined);
         this.done = key;
         console.log(`RAIL_TT_REMINDER: sent email ${slot} (timetable until ${untilDay(until)}) to ${to}`);
         return 'sent';

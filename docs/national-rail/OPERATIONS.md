@@ -226,7 +226,10 @@ A reminder email tells support when to do this (below). Then, from your Mac:
    changed stations, waits until the backend holds them (a second dry run
    finds nothing), copies the server's before-copy back to
    `data/rail-timetable/`, and remembers which data file it loaded
-   (`data/rail-timetable/applied-staging.json`).
+   (`data/rail-timetable/applied-staging.json`). The new build waits as
+   `latest-build.json` until it is loaded: a run that stops (new stations,
+   a "no") leaves the file staging was loaded with, and what production
+   gets, as they were.
 4. **Check the staging app:** station settings (companies) and "Where are
    you going?" for a few big stations and one you know changed.
 5. **Production:** `ops/rail-timetable.sh prod`. It loads exactly the data
@@ -284,6 +287,11 @@ Cost: `until` comes from the copy in memory, so the hourly check (leader
 worker) reads nothing; when an email is due, one read and one write of
 `app_config/rail_timetable_reminder` claim it, so no two servers or workers
 both send it. A failed send gives the claim back and is tried the next hour.
+Each claim carries a token: giving it back and marking it sent happen in a
+transaction, only while the claim is still that sender's, so a slow send
+never undoes a newer one. `until` is the date most stations hold (dates
+over 240 days ahead left out), so one stray record cannot silence the
+email, and a timetable counts as loaded once most stations have it.
 
 By hand, on a server: `node dist/scripts/railTimetableReminder.js` (when the
 next email goes, what it says) and `--send-test [--to <address>]` (sends it
@@ -393,7 +401,22 @@ data. The syncing worker reads only records changed since its checkpoint
 (`lastUpdatedTime`, stamped by the apply) at boot and listens for more,
 keeping them in SQLite (table `rail_learning`, its old name kept so the
 checkpoint carries over) and memory; the other workers reread SQLite every
-10 minutes. A request never reads Firestore and never calls National Rail.
+10 minutes, swapping only when a record differs, and never write to it. A
+request never reads Firestore and never calls National Rail.
+
+`GET /internal/rail-data` (what the apply compares against) answers 503
+until the syncing worker's Firestore sync has succeeded since it started:
+after a failed one (quota) its copy may be old, so the apply refuses rather
+than compare against it. Restart the backend once Firestore answers again.
+
+While a timetable is being applied, the station list (`/stations/rail-index`)
+keeps its last whole TfL pairs until the companies have not changed for 15
+minutes (longer than an apply, and than a worker's reread), so a phone
+never keeps a half list for its week. On a project's first apply there is no
+last list: the plain one is served (phones check it again within the hour).
+
+**Divides and joins** are taken per pair of trains and date like plans: a
+short-term one (`O`, `N`) over the permanent one, each place once.
 
 Staging, 2026-12-30 and 31: extract of 22 December, window 3 to 30 January,
 `until` 15 May 2027; 623,434 trains, 2,602 stations with trains, 7,983 of

@@ -166,11 +166,13 @@ export class EmailService {
         } catch (e: any) {
             failure = e?.message || String(e);
         }
+        // Awaited (unlike the user emails): a script that exits straight after
+        // would otherwise cut the log and the usage count off (PR #214 review).
         if (failure) {
-            this.logEmailToFirestore(emailType, to, subject, 'error', failure);
+            await this.logEmailToFirestore(emailType, to, subject, 'error', failure);
             throw new Error(failure);
         }
-        this.logEmailToFirestore(emailType, to, subject, 'success');
+        await this.logEmailToFirestore(emailType, to, subject, 'success');
     }
 
     static async sendIosLaunchNotificationEmail(email: string, bcc?: string[]): Promise<void> {

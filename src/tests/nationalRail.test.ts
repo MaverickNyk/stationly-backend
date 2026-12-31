@@ -28,7 +28,7 @@ import { RailInterchange, TflStop, nameReach, nameWords, sharesName } from '../s
 import { parseNaptanRail, refresh, shortNameOf } from '../scripts/refreshRailStations';
 import { RailStationOperators } from '../services/nationalRail/railStationOperators';
 import { RailStationReach } from '../services/nationalRail/railStationReach';
-import { RailDataReplica } from '../services/nationalRail/railDataReplica';
+import { RailDataReplica, copyDiffers } from '../services/nationalRail/railDataReplica';
 
 // National Rail is ON in these suites, as on staging; railSwitch.test.ts covers off.
 process.env.FLAG_NATIONAL_RAIL_ENABLED = 'true';
@@ -213,6 +213,45 @@ test('rail index endpoint: public and cached, never takes a location', () => {
     StationController.getRailIndex({ query: {}, params: {}, headers: {} } as any, empty);
     assert.strictEqual(empty.statusCode, 503, 'not loaded yet is "retry", never an empty list');
     RailStationService.replaceAll(FIXTURE);
+});
+
+test('rail index: the pairs wait until a timetable apply has settled, keeping the last whole list (PR #214 review)', () => {
+    const { railTwinsSettled, RAIL_TWINS_SETTLE_MS } = require('../controllers/stationController');
+    const now = Date.UTC(2027, 4, 16, 9);
+    assert.strictEqual(railTwinsSettled(0, now), true, 'nothing changed since starting (the boot read was whole)');
+    assert.strictEqual(railTwinsSettled(now - 60_000, now), false, 'a minute after a record changed: an apply may still be writing');
+    assert.strictEqual(railTwinsSettled(now - RAIL_TWINS_SETTLE_MS, now), true);
+    assert.ok(RAIL_TWINS_SETTLE_MS > 10 * 60_000, 'longer than a worker that does not sync takes to reread SQLite');
+    RailDataReplica.reset();
+    assert.strictEqual(RailDataReplica.changedAt(), 0);
+});
+
+test("the replica's reread swaps only when a record differs, so memos and the settle clock stay put (PR #214 review)", () => {
+    const m = (entries: Array<[string, any]>) => new Map(entries);
+    assert.strictEqual(copyDiffers(m([['A', { lastUpdatedTime: 1 }]]), m([['A', { lastUpdatedTime: 1 }]])), false, 'the same copy');
+    assert.strictEqual(copyDiffers(m([['A', { lastUpdatedTime: 1 }]]), m([['A', { lastUpdatedTime: 2 }]])), true, 'restamped');
+    assert.strictEqual(copyDiffers(m([['A', { lastUpdatedTime: 1 }]]), m([['A', { lastUpdatedTime: 1 }], ['B', { lastUpdatedTime: 1 }]])), true, 'added');
+    assert.strictEqual(copyDiffers(m([['A', { lastUpdatedTime: 1 }], ['B', {}]]), m([['A', { lastUpdatedTime: 1 }], ['C', {}]])), true, 'one gone, one new');
+    assert.strictEqual(copyDiffers(m([['A', { lastUpdatedTime: 1 }]]), m([['A', { lastUpdatedTime: 1, deleted: true }]])), true, 'marked deleted');
+});
+
+test('internal rail-data: only a copy synced from Firestore is offered to the apply (PR #214 review)', () => {
+    const D: any = DataCacheService;
+    const was = { isReady: D.isReady, syncs: D.syncs, syncedOnce: D.syncedOnce };
+    try {
+        Object.assign(D, { isReady: true, syncs: true, syncedOnce: false });
+        assert.strictEqual(DataCacheService.railDataSynced(), false, 'the syncing worker after a failed sync (quota): ready, but its copy is old');
+        D.syncedOnce = true;
+        assert.strictEqual(DataCacheService.railDataSynced(), true);
+        assert.strictEqual(DataCacheService.railDataFollows(), false, 'answers from memory, not a reread');
+        Object.assign(D, { syncs: false, syncedOnce: false });
+        assert.strictEqual(DataCacheService.railDataSynced(), true, 'a worker that follows SQLite, once ready');
+        assert.strictEqual(DataCacheService.railDataFollows(), true, 'rereads SQLite before answering');
+        D.isReady = false;
+        assert.strictEqual(DataCacheService.railDataSynced(), false);
+    } finally {
+        Object.assign(D, was);
+    }
 });
 
 test('rail index: the TfL ids at a station ride as a sixth cell, only where there are some (2026-12-26)', () => {

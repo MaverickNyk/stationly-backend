@@ -90,8 +90,9 @@ export function shapeOf(name: Collection, doc: any): string {
         const { ops, ...other } = rest;
         return stable({ ops: Object.keys(ops ?? {}).sort(), other });
     }
+    // `tt` whole: a field beside `until` (left by learning or by hand) is a change too (PR #214 review).
     const { to, n, tt, ...other } = rest;
-    return stable({ to: Object.keys(to ?? {}).sort(), n: n ?? {}, until: tt?.until ?? null, other });
+    return stable({ to: Object.keys(to ?? {}).sort(), n: n ?? {}, tt: tt ?? null, other });
 }
 
 export interface ApplyPlan { write: string[]; same: number; remove: string[] }
@@ -118,6 +119,22 @@ export function refusal(data: RailTimetableData, stations: string[], now: number
     if (stations.length === 0) return 'the server holds no rail stations';
     if (unknown.length > ids.length * MAX_UNKNOWN_STATIONS) return `${unknown.length} of the data's ${ids.length} stations are not the server's (${unknown.slice(0, 5).join(', ')}): a different station list`;
     return null;
+}
+
+/**
+ * A saved copy (a `before-` file or the backend's answer) as what is there,
+ * for a dry run away from the server. Its stations are this repo's list when
+ * it is here, else the copy's own: never the data's, which would let a
+ * different station list through refusal() (PR #214 review).
+ */
+function fromFile(file: string): { stations: string[]; there: Baseline } {
+    const b = JSON.parse(fs.readFileSync(path.resolve(file), 'utf8'));
+    const there = { railStationOperators: b.railStationOperators ?? b.collections?.railStationOperators ?? {}, railStationReach: b.railStationReach ?? b.collections?.railStationReach ?? {} } as Baseline;
+    const list = path.resolve(process.cwd(), 'src', 'data', 'nationalRail', 'stations.json');
+    const stations = Array.isArray(b.stations) ? b.stations as string[]
+        : fs.existsSync(list) ? buildRailStations(JSON.parse(fs.readFileSync(list, 'utf8')).stations as RailStationSource[], null, Date.now()).docs.map(st => st.id)
+        : Object.keys(there.railStationReach);
+    return { stations, there };
 }
 
 /** What the backend on this machine holds (loopback, the ingest secret): no Firestore read. */
@@ -150,9 +167,7 @@ async function main() {
     if (write && /prod/i.test(project) && !has('prod')) { console.error(`refused: '${project}' looks like production: pass --prod as well`); process.exit(2); }
 
     const baselineFile = arg('baseline-file');
-    const { stations, there } = baselineFile
-        ? (() => { const b = JSON.parse(fs.readFileSync(path.resolve(baselineFile), 'utf8')); return { stations: Object.keys(data.railStationReach), there: { railStationOperators: b.railStationOperators ?? b.collections?.railStationOperators ?? {}, railStationReach: b.railStationReach ?? b.collections?.railStationReach ?? {} } as Baseline }; })()
-        : await fromBackend();
+    const { stations, there } = baselineFile ? fromFile(baselineFile) : await fromBackend();
     const day = (ms: number) => new Date(ms).toISOString().slice(0, 10);
     console.log(`project ${project}, ${write ? 'WRITE' : 'dry run'}: ${data.file}, made ${day(data.madeAt)}, dates ${data.window[0]} to ${data.window[data.window.length - 1]}, stands until ${day(data.until)}`);
     console.log(`  what is there: ${baselineFile ? path.basename(baselineFile) : 'from the backend (no Firestore read)'}, ${Object.keys(there.railStationOperators).length} company lists, ${Object.keys(there.railStationReach).length} destination records; ${stations.length} stations`);
