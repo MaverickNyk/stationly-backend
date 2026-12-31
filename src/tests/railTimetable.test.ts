@@ -1,10 +1,11 @@
 /**
- * Reading National Rail's timetable for what usually runs at a station
- * (railTimetable.ts). Pure: a small file in Darwin's format, no Firestore.
+ * Counting what usually runs at a station from journeys already read
+ * (railTimetable.ts, buildRead): whole days, holidays, operators, destinations,
+ * divides and joins. Pure: journeys built here, no file, no Firestore.
+ * Reading Network Rail's timetable into journeys is railSchedule.test.ts.
  */
 import assert from 'assert';
-import { readTimetable, dayType, tagsOf, attr } from '../services/nationalRail/railTimetable';
-import { timetableComplete } from '../services/nationalRail/railStationReach';
+import { buildRead, dayType, Call, Journey, Link, TimetableRead } from '../services/nationalRail/railTimetable';
 import { isHolidayService } from '../utils/bankHolidays';
 
 let passed = 0, failed = 0;
@@ -16,247 +17,159 @@ function test(name: string, fn: () => void | Promise<void>) {
     })());
 }
 
-/** Timetable locations to our stations: two codes for X, none for the junction or the depot. */
-const STATIONS: Record<string, string> = {
-    AAA: 'A', BBB: 'B', CCC: 'C', DDD: 'D', EEE: 'E', FFF: 'F', GGG: 'G', HHH: 'H', III: 'I', KKK: 'K',
-    LLL: 'L', MMM: 'M', NNN: 'N', PPP: 'P', QQQ: 'Q', RRR: 'R', XX1: 'X', XX2: 'X',
-};
-const toStation = (tpl: string) => STATIONS[tpl];
+/** A call: [how] b to board, a to alight, ba both, '' neither (a stop kept only to find a divide or join). */
+const at = (id: string, how: 'b' | 'a' | 'ba' | '', tpl = id + id + id): Call => ({ id, tpl, board: how.includes('b'), alight: how.includes('a') });
 
 /** An ordinary Monday: no bank holiday, outside Christmas Eve to 2 January. */
 const MONDAY = '2027-01-11';
-const FILE = `<?xml version="1.0" encoding="utf-8"?>
-<PportTimetable xmlns="http://www.thalesgroup.com/rtti/XmlTimetable/v8" timetableID="20270111020500">
-  <Journey rid="J1" uid="P1" trainId="1A01" ssd="${MONDAY}" toc="GW" trainCat="XX">
-    <OR tpl="AAA" act="TB" ptd="08:00" wtd="08:00" />
-    <IP tpl="JCT1" pta="08:05" ptd="08:05" wta="08:05" wtd="08:05" />
-    <PP tpl="BBB" wtp="08:10" />
-    <IP tpl="CCC" act="T " pta="08:20" ptd="08:21" wta="08:20" wtd="08:21" />
-    <IP tpl="DDD" act="D " pta="08:30" wta="08:30" wtd="08:31" />
-    <OPIP tpl="GGG" wta="08:35" wtd="08:36" />
-    <DT tpl="EEE" act="TF" pta="08:40" wta="08:40" />
-  </Journey>
-  <Journey rid="J2" uid="P2" trainId="5A02" ssd="${MONDAY}" toc="SW" trainCat="EE" isPassengerSvc="false">
-    <OR tpl="AAA" ptd="09:00" wtd="09:00" />
-    <DT tpl="FFF" pta="09:30" wta="09:30" />
-  </Journey>
-  <Journey rid="J3" uid="P3" trainId="0B03" ssd="${MONDAY}" toc="GW" trainCat="BS">
-    <OR tpl="AAA" ptd="10:00" wtd="10:00" />
-    <DT tpl="GGG" pta="10:30" wta="10:30" />
-  </Journey>
-  <Journey rid="J4" uid="P4" trainId="2C04" ssd="${MONDAY}" toc="SN" trainCat="OO">
-    <OR tpl="AAA" ptd="11:00" wtd="11:00" />
-    <IP tpl="BBB" can="true" pta="11:10" ptd="11:11" wta="11:10" wtd="11:11" />
-    <IP tpl="XX1" pta="11:20" wta="11:20" wtd="11:21" />
-    <IP tpl="XX2" ptd="11:22" wta="11:22" wtd="11:22" />
-    <DT tpl="FFF" pta="11:40" wta="11:40" />
-  </Journey>
-  <Journey rid="J5" uid="P5" trainId="1D05" ssd="${MONDAY}" toc="GW" trainCat="XX">
-    <OR tpl="AAA" ptd="12:00" wtd="12:00" />
-    <IP tpl="CCC" pta="12:20" ptd="12:21" wta="12:20" wtd="12:21" />
-    <IP tpl="HHH" pta="12:40" ptd="12:45" wta="12:40" wtd="12:45" />
-    <DT tpl="III" pta="13:00" wta="13:00" />
-  </Journey>
-  <Journey rid="J6" uid="P6" trainId="1D06" ssd="${MONDAY}" toc="GW" trainCat="XX">
-    <OR tpl="HHH" ptd="12:46" wtd="12:46" />
-    <DT tpl="KKK" pta="13:10" wta="13:10" />
-  </Journey>
-  <Journey rid="J7" uid="P7" trainId="2E07" ssd="${MONDAY}" toc="LO" trainCat="OO">
-    <OR tpl="LLL" ptd="14:00" wtd="14:00" />
-    <DT tpl="MMM" pta="14:20" wta="14:20" />
-  </Journey>
-  <Journey rid="J8" uid="P8" trainId="2E08" ssd="${MONDAY}" toc="LM" trainCat="OO">
-    <OR tpl="NNN" ptd="14:05" wtd="14:05" />
-    <IP tpl="MMM" pta="14:21" ptd="14:25" wta="14:21" wtd="14:25" />
-    <DT tpl="PPP" pta="14:50" wta="14:50" />
-  </Journey>
-  <Journey rid="J9" uid="P9" trainId="1F09" ssd="2027-01-10" toc="GW" trainCat="XX">
-    <OR tpl="AAA" ptd="23:00" wtd="23:00" />
-    <DT tpl="QQQ" pta="23:30" wta="23:30" />
-  </Journey>
-  <Journey rid="J10" uid="P10" trainId="1F10" ssd="2027-01-12" toc="GW" trainCat="XX">
-    <OR tpl="AAA" ptd="00:30" wtd="00:30" />
-    <DT tpl="RRR" pta="01:00" wta="01:00" />
-  </Journey>
-  <Journey rid="J11" uid="P11" trainId="1F11" ssd="${MONDAY}" toc="GW" trainCat="XX" can="true">
-    <OR tpl="AAA" ptd="15:00" wtd="15:00" />
-    <DT tpl="QQQ" pta="15:30" wta="15:30" />
-  </Journey>
-  <Journey rid="J12" uid="P12" trainId="1Z12" ssd="${MONDAY}" toc="ZZ" trainCat="OO" isCharter="true">
-    <OR tpl="AAA" ptd="16:00" wtd="16:00" />
-    <DT tpl="QQQ" pta="18:30" wta="18:30" />
-  </Journey>
-  <Association tiploc="HHH" category="VV">
-    <main rid="J5" wta="12:40" wtd="12:45" pta="12:40" ptd="12:45" />
-    <assoc rid="J6" wtd="12:46" ptd="12:46" />
-  </Association>
-  <Association tiploc="MMM" category="JJ">
-    <main rid="J8" wta="14:21" wtd="14:25" pta="14:21" ptd="14:25" />
-    <assoc rid="J7" wta="14:20" pta="14:20" />
-  </Association>
-  <Association tiploc="CCC" category="VV" isDeleted="true">
-    <main rid="J1" />
-    <assoc rid="J4" />
-  </Association>
-  <Association tiploc="PPP" category="NP">
-    <main rid="J8" />
-    <assoc rid="J1" />
-  </Association>
-</PportTimetable>
-`;
 
-const pairs = (r: Awaited<ReturnType<typeof readTimetable>>, from: string) => [...(r.reach.get(from)?.keys() ?? [])].sort();
-const ops = (r: Awaited<ReturnType<typeof readTimetable>>, at: string) => [...(r.operators.get(at) ?? [])].sort();
-
-async function readPretty() { return readTimetable(FILE.split('\n'), toStation); }
-/** The same file on one line, cut into 7-character pieces: tags split across chunks. */
-async function readOneLine() {
-    const flat = FILE.replace(/\n\s*/g, '');
-    const pieces: string[] = [];
-    for (let i = 0; i < flat.length; i += 7) pieces.push(flat.slice(i, i + 7));
-    return readTimetable(pieces, toStation);
+/** A small day: two edges either side, a divide at H and a join at M. */
+function sample(): TimetableRead {
+    const journeys = new Map<string, Journey>([
+        // G is a stop no one boards or leaves at.
+        ['J1', { ssd: MONDAY, toc: 'GW', calls: [at('A', 'b'), at('C', 'ba'), at('D', 'a'), at('G', ''), at('E', 'a')] }],
+        ['J4', { ssd: MONDAY, toc: 'SN', calls: [at('A', 'b'), at('X', 'ba'), at('F', 'a')] }],
+        ['J5', { ssd: MONDAY, toc: 'GW', calls: [at('A', 'b'), at('C', 'ba'), at('H', 'ba'), at('I', 'a')] }],
+        ['J6', { ssd: MONDAY, toc: 'GW', calls: [at('H', 'b'), at('K', 'a')] }],
+        ['J7', { ssd: MONDAY, toc: 'LO', calls: [at('L', 'b'), at('M', 'a')] }],
+        ['J8', { ssd: MONDAY, toc: 'LM', calls: [at('N', 'b'), at('M', 'ba'), at('P', 'a')] }],
+        ['J9', { ssd: '2027-01-10', toc: 'GW', calls: [at('A', 'b'), at('Q', 'a')] }],
+        ['J10', { ssd: '2027-01-12', toc: 'GW', calls: [at('A', 'b'), at('R', 'a')] }],
+    ]);
+    const links: Link[] = [
+        { tiploc: 'HHH', category: 'VV', main: 'J5', assoc: 'J6' },
+        { tiploc: 'MMM', category: 'JJ', main: 'J8', assoc: 'J7' },
+    ];
+    return buildRead(journeys, new Map([['2027-01-10', 1], [MONDAY, 6], ['2027-01-12', 1]]), links);
 }
 
-test('only whole days count: the snapshot\'s edges are left out', async () => {
-    const r = await readPretty();
+const pairs = (r: TimetableRead, from: string) => [...(r.reach.get(from)?.keys() ?? [])].sort();
+const ops = (r: TimetableRead, here: string) => [...(r.operators.get(here) ?? [])].sort();
+
+/** [n] trains from [from] to [to] on [ssd], keyed [prefix]0.. */
+function trips(n: number, prefix: string, ssd: string, from: string, to: string, toc = 'GW'): Array<[string, Journey]> {
+    return Array.from({ length: n }, (_, i) => [`${prefix}${i}`, { ssd, toc, calls: [at(from, 'b'), at(to, 'a')] }]);
+}
+function readTrips(list: Array<[string, Journey]>): TimetableRead {
+    const perDay = new Map<string, number>();
+    for (const [, j] of list) perDay.set(j.ssd, (perDay.get(j.ssd) ?? 0) + 1);
+    return buildRead(new Map(list), perDay, []);
+}
+
+test('only whole days count: the edges either side are left out', () => {
+    const r = sample();
     assert.deepStrictEqual(r.days, [MONDAY]);
     assert.deepStrictEqual(r.dates.map(d => [d.ssd, d.trains, d.use]), [['2027-01-10', 1, 'edge'], [MONDAY, 6, 'day'], ['2027-01-12', 1, 'edge']]);
-    assert.strictEqual(r.journeys, 6, 'J1, J4, J5, J6, J7, J8');
-    assert.ok(!pairs(r, 'A').includes('Q') && !pairs(r, 'A').includes('R'), 'edge-day, cancelled and charter trains add nothing');
+    assert.strictEqual(r.journeys, 6);
+    assert.deepStrictEqual(pairs(r, 'A'), ['C', 'D', 'E', 'F', 'H', 'I', 'K', 'X'], 'not Q or R: edge days add nothing');
 });
 
-test('public calls only: passing, operational, cancelled and unknown places are not calls', async () => {
-    const r = await readPretty();
-    assert.deepStrictEqual(ops(r, 'B'), [], 'B is passed by J1 and cancelled on J4');
-    assert.deepStrictEqual(ops(r, 'G'), [], 'G: an operational stop and a bus');
-    assert.deepStrictEqual(pairs(r, 'A'), ['C', 'D', 'E', 'F', 'H', 'I', 'K', 'X']);
-});
-
-test('board where it picks up, get off where it sets down', async () => {
-    const r = await readPretty();
+test('board where it picks up, get off where it sets down', () => {
+    const r = sample();
     assert.deepStrictEqual(pairs(r, 'C'), ['D', 'E', 'H', 'I', 'K']);
     assert.deepStrictEqual(pairs(r, 'D'), [], 'D sets down only');
     assert.deepStrictEqual(pairs(r, 'E'), [], 'a terminus');
+    assert.deepStrictEqual(pairs(r, 'X'), ['F']);
 });
 
-test('one station under two timetable codes in a row is one call', async () => {
-    const r = await readPretty();
-    assert.deepStrictEqual(pairs(r, 'X'), ['F'], 'boards at XX2, the second code');
-    assert.ok(pairs(r, 'A').includes('X'));
+test('a stop no one boards or leaves at is no company\'s and no destination', () => {
+    const r = sample();
+    assert.deepStrictEqual(ops(r, 'G'), []);
+    assert.ok(!pairs(r, 'A').includes('G'));
+    assert.deepStrictEqual(pairs(r, 'G'), []);
+});
+
+test('operators come from the trains that call', () => {
+    const r = sample();
+    assert.deepStrictEqual(ops(r, 'A'), ['GW', 'SN']);
+    assert.deepStrictEqual(ops(r, 'F'), ['SN']);
     assert.deepStrictEqual(ops(r, 'X'), ['SN']);
-});
-
-test('empty trains and buses are left out; operators come from the trains that call', async () => {
-    const r = await readPretty();
-    assert.deepStrictEqual(ops(r, 'A'), ['GW', 'SN'], 'not SW (empty stock) nor the charter, and the bus is GW anyway');
-    assert.deepStrictEqual(ops(r, 'F'), ['SN'], 'not SW');
     assert.deepStrictEqual(ops(r, 'M'), ['LM', 'LO']);
 });
 
-test('a train that divides reaches both portions; one that joins carries the portion on', async () => {
-    const r = await readPretty();
+test('a train that divides reaches both portions; one that joins carries the portion on', () => {
+    const r = sample();
     assert.ok(pairs(r, 'A').includes('K') && pairs(r, 'C').includes('K'), 'divides at H: K is direct from A and C');
     assert.deepStrictEqual(pairs(r, 'H'), ['I', 'K']);
     assert.deepStrictEqual(pairs(r, 'L'), ['M', 'P'], 'joins at M: P is direct from L');
     assert.deepStrictEqual(pairs(r, 'N'), ['M', 'P'], 'not L: the joining portion is behind it');
-    assert.deepStrictEqual(r.associations, { seen: 2, used: 2 }, 'deleted and next-working links are not read');
+    assert.deepStrictEqual(r.associations, { seen: 2, used: 2 });
 });
 
-test('trains a day: counted once per train, averaged over the whole days', async () => {
-    const r = await readPretty();
+test('trains a day: counted once per train, averaged over the whole days', () => {
+    const r = sample();
     assert.strictEqual(r.reach.get('A')!.get('C'), 2, 'J1 and J5');
     assert.strictEqual(r.reach.get('A')!.get('K'), 1, 'through the divide');
     assert.strictEqual(r.reach.get('H')!.get('K'), 1, 'the portion\'s own pair is not counted again for the divide');
     assert.strictEqual(r.reach.get('L')!.get('M'), 1, 'nor the joining portion\'s');
 });
 
-test('a one-line file read in small pieces gives the same answer', async () => {
-    const a = await readPretty();
-    const b = await readOneLine();
-    assert.deepStrictEqual(b.days, a.days);
-    assert.strictEqual(b.journeys, a.journeys);
-    for (const s of ['A', 'C', 'H', 'L', 'N', 'X']) assert.deepStrictEqual(pairs(b, s), pairs(a, s), s);
-    for (const s of ['A', 'F', 'M']) assert.deepStrictEqual(ops(b, s), ops(a, s), s);
-    assert.deepStrictEqual(b.associations, a.associations);
+test('a divide whose other train is missing, or that never reaches the place, adds nothing', () => {
+    const journeys = new Map<string, Journey>([
+        ['J1', { ssd: MONDAY, toc: 'GW', calls: [at('A', 'b'), at('B', 'a')] }],
+        ['J2', { ssd: MONDAY, toc: 'GW', calls: [at('H', 'b'), at('K', 'a')] }],
+    ]);
+    const r = buildRead(journeys, new Map([[MONDAY, 2]]), [
+        { tiploc: 'HHH', category: 'VV', main: 'J1', assoc: 'J2' },
+        { tiploc: 'HHH', category: 'VV', main: 'J1', assoc: 'GONE' },
+    ]);
+    assert.deepStrictEqual(pairs(r, 'A'), ['B']);
+    assert.deepStrictEqual(r.associations, { seen: 2, used: 0 });
 });
 
-test('day types and the tag reader', async () => {
+test('day types', () => {
     assert.strictEqual(dayType('2026-12-26'), 'saturday');
     assert.strictEqual(dayType('2026-12-27'), 'sunday');
     assert.strictEqual(dayType('2026-12-28'), 'weekday');
-    const tags = [];
-    for await (const t of tagsOf(['<a x="1"><ns2:b y="2" />', '</a><!-- c --><?pi?>'])) tags.push(t);
-    assert.deepStrictEqual(tags.map(t => `${t.closing ? '/' : ''}${t.name}${t.selfClosing ? '/' : ''}`), ['a', 'b/', '/a']);
-    assert.strictEqual(attr('tpl="AAA" pta="08:00"', 'pta'), '08:00');
-    assert.strictEqual(attr('wta="08:00"', 'ta'), undefined, 'a whole name only');
 });
 
-test('"no direct trains" is trusted only with a weekday, a Saturday and a Sunday read within 35 days', () => {
-    const now = Date.parse('2027-01-20T12:00:00Z');
-    const day = 86_400_000;
-    assert.strictEqual(timetableComplete({ weekday: now - day, saturday: now - 4 * day, sunday: now - 3 * day }, now), true);
-    assert.strictEqual(timetableComplete({ weekday: now - day, saturday: now - 4 * day }, now), false, 'no Sunday: a Sunday-only train could be missing');
-    assert.strictEqual(timetableComplete({ weekday: now - day, saturday: now - 4 * day, sunday: now - 36 * day }, now), false, 'lapses by itself');
-    assert.strictEqual(timetableComplete({ weekday: 'x', saturday: now, sunday: now }, now), false);
-    assert.strictEqual(timetableComplete(undefined, now), false);
-    assert.strictEqual(timetableComplete({ weekday: now + 9 * day, saturday: now, sunday: now }, now), false, 'not from the future');
-});
-
-test('a file with no trains reads as nothing, not an error', async () => {
-    const r = await readTimetable(['<PportTimetable></PportTimetable>'], toStation);
+test('no trains reads as nothing, not an error', () => {
+    const r = buildRead(new Map(), new Map(), []);
     assert.deepStrictEqual(r.days, []);
     assert.deepStrictEqual(r.dates, []);
     assert.strictEqual(r.journeys, 0);
     assert.strictEqual(r.reach.size, 0);
 });
 
-/** One train from [from] to [to], boarding and alighting only at its ends. */
-const trip = (rid: string, ssd: string, from: string, to: string, toc = 'GW') =>
-    `<Journey rid="${rid}" uid="U${rid}" trainId="1A00" ssd="${ssd}" toc="${toc}" trainCat="XX"><OR tpl="${from}" ptd="08:00" wtd="08:00" /><DT tpl="${to}" pta="09:00" wta="09:00" /></Journey>`;
-const fileOf = (trips: string[]) => ['<PportTimetable>', ...trips, '</PportTimetable>'];
-const many = (n: number, prefix: string, ssd: string, from: string, to: string, toc?: string) =>
-    Array.from({ length: n }, (_, i) => trip(`${prefix}${i}`, ssd, from, to, toc));
-
-test('a whole Sunday counts beside a weekday, so a train that runs only on Sundays is not missed', async () => {
+test('a whole Sunday counts beside a weekday, so a train that runs only on Sundays is not missed', () => {
     const sun = '2027-01-10', mon = '2027-01-11';
-    const r = await readTimetable(fileOf([
-        ...many(10, 'M', mon, 'AAA', 'CCC'),
-        ...many(4, 'S', sun, 'AAA', 'CCC'),
-        trip('S9', sun, 'AAA', 'DDD', 'XC'),
-    ]), toStation);
+    const r = readTrips([
+        ...trips(10, 'M', mon, 'A', 'C'),
+        ...trips(4, 'S', sun, 'A', 'C'),
+        ...trips(1, 'X', sun, 'A', 'D', 'XC'),
+    ]);
     assert.deepStrictEqual(r.dates.map(d => [d.ssd, d.trains, d.use]), [[sun, 5, 'day'], [mon, 10, 'day']],
         'half the Monday\'s trains is a whole Sunday (held against 60% of a weekday it was an edge)');
-    assert.deepStrictEqual(r.days, [sun, mon]);
     assert.strictEqual(r.reach.get('A')!.get('D'), 1, 'the Sunday-only train');
     assert.strictEqual(r.reach.get('A')!.get('C'), 7, '14 trains over 2 days, rounded up');
     assert.deepStrictEqual(ops(r, 'D'), ['XC']);
 });
 
-test('a partly filled date is still an edge, and adds nothing', async () => {
+test('a partly filled date is still an edge, and adds nothing', () => {
     const mon = '2027-01-11', tue = '2027-01-12';
-    const r = await readTimetable(fileOf([...many(10, 'M', mon, 'AAA', 'CCC'), ...many(3, 'T', tue, 'AAA', 'EEE')]), toStation);
+    const r = readTrips([...trips(10, 'M', mon, 'A', 'C'), ...trips(3, 'T', tue, 'A', 'E')]);
     assert.deepStrictEqual(r.days, [mon]);
     assert.strictEqual(r.dates.find(d => d.ssd === tue)?.use, 'edge');
     assert.ok(!pairs(r, 'A').includes('E'));
 });
 
-test('beside an ordinary day, a holiday adds destinations and operators but nothing to the counts', async () => {
+test('beside an ordinary day, a holiday adds destinations and operators but nothing to the counts', () => {
     const sat = '2027-05-01', bankHoliday = '2027-05-03';
-    const r = await readTimetable(fileOf([
-        ...many(6, 'S', sat, 'AAA', 'CCC'),
-        ...many(6, 'H', bankHoliday, 'AAA', 'CCC'),
-        trip('H9', bankHoliday, 'AAA', 'KKK', 'SN'),
-    ]), toStation);
+    const r = readTrips([
+        ...trips(6, 'S', sat, 'A', 'C'),
+        ...trips(6, 'H', bankHoliday, 'A', 'C'),
+        ...trips(1, 'K', bankHoliday, 'A', 'K', 'SN'),
+    ]);
     assert.deepStrictEqual(r.dates.map(d => [d.ssd, d.use]), [[sat, 'day'], [bankHoliday, 'holiday']]);
-    assert.deepStrictEqual(r.days, [sat], 'never stands in for a weekday read');
+    assert.deepStrictEqual(r.days, [sat]);
     assert.strictEqual(r.journeys, 6);
     assert.strictEqual(r.reach.get('A')!.get('C'), 6, 'the Saturday\'s six, not twelve');
     assert.strictEqual(r.reach.get('A')!.get('K'), 0, 'reachable, with no usual frequency');
     assert.deepStrictEqual(ops(r, 'K'), ['SN']);
 });
 
-test('a file holding only holidays has no day to count', async () => {
-    const r = await readTimetable(fileOf([trip('H1', '2026-12-28', 'AAA', 'CCC', 'SN'), trip('H2', '2026-12-29', 'AAA', 'FFF', 'SN')]), toStation);
+test('only holidays: no day to count', () => {
+    const r = readTrips([...trips(1, 'H', '2026-12-28', 'A', 'C', 'SN'), ...trips(1, 'I', '2026-12-29', 'A', 'F', 'SN')]);
     assert.deepStrictEqual(r.days, []);
     assert.deepStrictEqual(r.dates.map(d => d.use), ['holiday', 'holiday']);
     assert.strictEqual(r.journeys, 0);

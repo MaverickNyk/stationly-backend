@@ -307,6 +307,9 @@ Findings while building:
       app adds nothing. Station step shows "Also here: Elizabeth line, Tube"
       under the name; a `tflOnly` station opens a card offering that TfL board
       (switches mode and searches the name) instead of being picked.
+      **2026-12-31:** the card opens at the top of the list, out of sight when
+      scrolled; the backend hides these stations instead and sends no
+      `tflOnly` until the next app release (CONTRACT §3.2a).
 - [x] "Where are you going?" replaces the line/direction step for rail
       (`RailDestinationScreen`): "All departures", chips from the direction's
       `destinations` (frequentCallingPoints), and search over any rail station
@@ -481,6 +484,15 @@ decision, and the production steps in `OPERATIONS.md` "Going live".
 
 Track a train, per-train alerts, Delay Repay reminders, morning/evening flip,
 merged Tube + rail boards, Push Port mirror (July module revived).
+
+- [ ] **Next app release: TfL-only stations back, with the card in view**
+      (owner, 2026-12-31). App: open the `tflOnly` card beside the tapped
+      station (or scroll to it), Android and iOS, both themes; decide
+      Whitechapel (both lines: a card offering either board, or stay hidden).
+      Backend: send `tflOnly` from `NationalRailSelection.tflOnlyOf` and stop
+      hiding, only for app versions with the fixed card (version floor, like
+      `nationalRailGate.ts`); older versions keep them hidden. Steps:
+      `OPERATIONS.md`, "Stations only TfL trains call at".
 
 ---
 
@@ -1674,3 +1686,97 @@ version floor or `isRailId`, and no rail text reaches a TfL-only account.
 - Two-line logos read as a smudge on the 22 dp company plates, so they showed as names. Each now has a plate picture cut from its own logo (`public/icons/operators/*-plate.png`, `plateLogo` in `railOperators.data.ts`, `plateLogoUrl` served, list version 6): Northern's one-line wordmark (without "GBR" and its grey box; also its amber board lettering now), and the symbol beside the name for TransPennine, Avanti, West Midlands, South Western, Transport for Wales, Caledonian Sleeper and Heathrow Express. Island Line uses SWR's arrow.
 - Still names: Grand Central (its logo file is too small for a clean roundel), CrossCountry and Greater Anglia (not on Wikimedia; their own sites answer 403 to automated requests, so the files need to be supplied by hand).
 
+
+### 2026-12-30 and 31: companies and destinations from Network Rail's timetable; learning removed
+
+- **Owner:** "on a clean slate it's better to do it from this data rather than
+  learning", then "keep cleaning out all the learning codes ... those are not
+  needed after that".
+- **Why:** four weeks of Network Rail's full timetable (NWR Schedule, CIF
+  JSON) hold 97.4% of the 70,344 station-to-station links learning had found
+  and 23,000 more, and companies for 40 stations learning never placed
+  (Harrow-on-the-Hill). Learning's extra links were its mistakes: sleeper
+  boards listing every portion's stops (Aviemore "to" Aberdeen), joining
+  portions (Aberystwyth "to" Barmouth), football specials (Bordesley). It cost
+  over 20,000 Firestore writes a day on staging and thousands of National
+  Rail calls on the key production shares.
+- **Added:** `railSchedule.ts` (reads the extract: window, plan in force,
+  calls, divides and joins, platform codes of their own),
+  `buildRailTimetable.ts` (one data file, refusals), `applyRailTimetable.ts`
+  (changes only, baseline from the backend's memory via
+  `GET /internal/rail-data`, batches by size, a before-copy, `--prod`),
+  trust until `tt.until` in `railStationReach.ts`.
+- **Removed:** learning from boards in both stores (listeners, looks either
+  side of now, slots, counts, waiting writes, the companies index and its
+  snapshot), `railLearnRound.ts` and the `nationalRail.learn` flag,
+  `railFailure.ts`, `learnRailNow.ts`, `copyRailLearning.ts`, the Darwin
+  two-day importer (`importRailTimetable.ts` and the Darwin reader in
+  `railTimetable.ts`, which keeps the shared counting), `RAIL_LEARNING`,
+  `RAIL_OPERATORS_PROBES_PER_HOUR`, `RAIL_REACH_CONFIDENT_SHARE`,
+  `RAIL_REACH_FETCHES_PER_HOUR` (the reach route no longer fetches a board),
+  `RailBoardService.operatorsAround`, `PredictionCache.onStored`.
+  `railLearningReplica.ts` is now `railDataReplica.ts`, always on; its SQLite
+  table keeps the name `rail_learning` so copies and checkpoints carry over.
+- **Unchanged for the apps:** the operators and reach routes keep their
+  shapes; `coverage` is 1 while the timetable stands, else 0.
+- **Staging:** learning off and the January sweeps stopped (30 Dec); applied
+  in two runs, the second at 08:15 on 31 Dec after the day's writes ran out;
+  a dry run then found nothing to change. Checked on the staging API: King's
+  Cross six companies and 112 destinations, Paddington, Harrow-on-the-Hill,
+  Aviemore, Edinburgh, Deighton (closed, none).
+- Tests: `railSchedule.test.ts` (10), `railTimetable.test.ts` rewritten on
+  journeys (14), `nationalRail.test.ts` 83 (learning tests removed, read
+  tests rewritten); full `npm test` passes.
+
+### 2026-12-31: stations only TfL's own trains call at, hidden (staging, PR #215)
+
+- **Why (owner):** Overground and Elizabeth line are their own modes, so a
+  National Rail board at a station only their trains call at repeats a TfL
+  board with worse times. The redirect card the app already has opens at the
+  top of the station list, out of sight when scrolled, and the app in review
+  cannot change, so hide them for now and show them with the card later.
+- **Rule:** `NationalRailSelection.onlyTflModes`: every company in the
+  timetable is `XR` or `LO`, and the station's own TfL twins have each mode.
+  From memory; no Firestore; follows each timetable load.
+- **Counted on the 2026-12-22 timetable:** 85 stations, every one with its
+  TfL twin in the same mode on staging. Overground only (67), for example
+  Hackney Central, Walthamstow Central, Chingford, Enfield Town, Watford High
+  Street, Canada Water, Shoreditch High Street, Clapham High Street.
+  Elizabeth line only (17): Acton Main Line, Bond Street, Brentwood, Canary
+  Wharf, Chadwell Heath, Custom House, Forest Gate, Gidea Park, Goodmayes,
+  Hanwell, Harold Wood, Heathrow Terminal 4, Ilford, Manor Park, Maryland,
+  Tottenham Court Road, Woolwich. Both (1): Whitechapel. Another 65 have
+  either line plus another company (Stratford, Liverpool Street, Clapham
+  Junction, Paddington) and stay.
+- **Where:** left out of rail station search and nearby (`search`, not with
+  `from`), and of `/stations/rail-index` (`railIndexTwins` memo, the same
+  companies and settle rule as the pairs). Kept as destinations. `tflOnly`
+  not sent (it was briefly, and the card showed out of sight on the Pixel).
+- **Staging check:** rail search for Hackney Central, Bond Street and
+  Whitechapel finds nothing; Stratford, Clapham Junction, Paddington and
+  Liverpool Street as before; nearby around Hackney without Hackney Central;
+  station list 2,611 to 2,526, pairs 107 unchanged; Walthamstow Central still
+  a destination from Liverpool Street; Overground search and the Hackney
+  Central and King's Cross TfL boards normal. Backup of the three files on
+  the server: `/tmp/bak-20261231-tflonly`.
+- **Cost of the choice:** a search for "Bond Street" under National Rail
+  finds nothing, with no hint to look under Elizabeth line, until the card is
+  back. Whitechapel needs two TfL boards instead of one rail board with both.
+- **Code review fix:** nearby left them out after its limit of 50, so around
+  Hackney (29 of the 50 nearest are Overground only) the list fell to 21; now
+  they are left out first and the list stays at 50. Docs that still said
+  nearby shows 20 corrected to 50 (the code's default since 2026-12-21).
+- **Tests:** `nationalRail.test.ts` "TfL only: …" (rule, both lines, unknown
+  companies, no twin, search, nearby and its limit, destinations, the station list),
+  "rail index endpoint: stations only TfL trains call at are left out" (the
+  controller with TfL stops and companies held; fails with the filter off),
+  and the search option shape test; full `npm test` passes.
+- **PR #215 review:** text search also left them out after its limit of 50,
+  so broad London searches ("park", "road", "hill" from Hackney) lost rail
+  stations past rank 50; now left out first, as nearby. Each station's
+  companies are read once per station list rebuild.
+- **Second review:** callers traced in every repo. Only the app's National
+  Rail picker and banner use these answers: the admin health probe searches
+  TfL, and neither the Syncer nor the website reads them. A station picked
+  before (the app's three recent stations, kept on the phone) can still be
+  tapped from recents; only staging testers have rail recents.

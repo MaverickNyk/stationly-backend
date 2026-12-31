@@ -31,7 +31,12 @@ export const railNearbyLimit = (env: NodeJS.ProcessEnv = process.env) => Math.mi
  */
 export type RailIndexRow = [string, string, string, number, number] | [string, string, string, number, number, string[]];
 /** The TfL ids at each station, and a key that changes when they do. */
-export interface RailIndexTwins { key: string; of: (railId: string) => string[] | undefined }
+export interface RailIndexTwins {
+    key: string;
+    of: (railId: string) => string[] | undefined;
+    /** Stations only TfL's own trains call at (NationalRailSelection.onlyTflModes): left out, as a rail board there repeats the TfL ones. */
+    tflOnly?: (railId: string) => boolean;
+}
 export interface RailIndex { v: 1; count: number; stations: RailIndexRow[] }
 
 export class RailStationService {
@@ -91,7 +96,7 @@ export class RailStationService {
         if (this.indexMemo?.key === key) return this.indexMemo.body;
         const round = (n: number) => Math.round(n * 1e5) / 1e5;
         const stations = [...this.byId.values()]
-            .filter(s => hasCoords(s) && !s.tflOnly)
+            .filter(s => hasCoords(s) && !s.tflOnly && !twins?.tflOnly?.(s.id))
             .sort((a, b) => a.id.localeCompare(b.id))
             .map(s => {
                 const row: RailIndexRow = [s.id, s.shortName || s.name, s.crs, round(s.lat!), round(s.lon!)];

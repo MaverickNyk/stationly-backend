@@ -50,8 +50,10 @@ calling point or destination is dropped, never guessed.
 - `lat`/`lon` may be absent (9 Elizabeth line stops; `coordsFrom` in the
   source data names the TfL doc to inherit from). The seeder fills them from
   that doc when it can and otherwise leaves the station out of nearby only.
-- `tflOnly`: `"elizabeth-line"` | `"overground"` | null. Set by the daily
-  timetable job (Phase 3+); null until then, which means "treat as shared".
+- `tflOnly`: `"elizabeth-line"` | `"overground"` | null. Never stored (null
+  on every doc): which stations only TfL's own trains call at is worked out
+  from their companies in memory (§3.2a). A stored value is still honoured.
+  Null means "treat as a rail station".
 - `memberIds`: every NaPTAN id at this CRS, canonical first.
 - `tflTwinIds`: TfL docs at the same place (`910G` + TIPLOC when one exists).
   Used for the "Also here" chips, whose modes are read from the twin docs at
@@ -113,6 +115,39 @@ Same option shape as TfL search:
   so a client can word it itself ("34 mi from PAD") without parsing the label.
 - `alsoHere`, `badges`, `operators`, `tflOnly`, `crs`, `distance` are additive
   keys old clients ignore.
+- `tflOnly` is always null in answers for now; see §3.2a.
+
+### 3.2a Stations only TfL's own trains call at (2026-12-31, owner)
+
+**Rule.** A station is left to TfL when every company in its
+`railStationOperators` record is one of TfL's own, `XR` (Elizabeth line) or
+`LO` (Overground), and its own TfL twins (`tflTwinIds`) have each of those
+modes (`NationalRailSelection.onlyTflModes`). Any other company's train,
+however rare, keeps it a rail station. So does a station whose companies are
+not known yet (no timetable loaded) or with no TfL twin in that mode.
+
+**Now (the app in review cannot change): hidden.** These stations are:
+- left out of picking a station: `/stations/search?mode=national-rail` with a
+  `searchKey` and no `from`, and nearby (lat/lon, no `searchKey`), both
+  before their limit of 50, so the list stays full (around Hackney 29 of the
+  50 nearest are Overground only; "park" and "road" match dozens of them);
+- left out of `/stations/rail-index` (§3.8), so of the banner's "near you";
+- kept as destinations: a search with `from=9100…` ("Where are you going?")
+  still returns them, because a rail board elsewhere shows their trains
+  (Walthamstow Central from Liverpool Street);
+- still served everywhere else by id (resolve, boards, the website), and
+  still found under their TfL mode (Overground, Elizabeth line).
+
+**`tflOnly` is not sent.** The app's card for it ("Only Overground trains
+call here", "Add as an Overground board") opens at the top of the station
+list, out of sight when the list is scrolled, so a tap looked like nothing
+happened (owner, 2026-12-31). Hiding avoids that card in the build in review.
+
+**Next app release.** Once the card opens beside the tapped station, the
+backend lists these stations again and sends `tflOnly` for those with one
+TfL mode (`NationalRailSelection.tflOnlyOf`). Stations with both
+(Whitechapel) need a card that offers either board, or stay hidden. Steps in
+`OPERATIONS.md`, "Stations only TfL trains call at".
 
 ### 3.3 `GET /stations/resolve?station=9100…&mode=national-rail&line=…&direction=…`
 Returns `{ "naptanId": "<canonical id>" }`, for the canonical id or any of the
@@ -157,9 +192,10 @@ choice in station settings: not only those on its board right now.
 { "id": "9100EUSTON", "operators": ["LF", "LM", "LO", "VT"] }
 ```
 
-- Learned (no timetable yet): every rail board stored adds its companies to
-  its station and to every station its trains call at, kept for good (was 35 days until 2026-12-30), plus one look two hours either side of now at most once a day per
-  station (`RailStationOperators`). Sorted; may be empty.
+- From Network Rail's full timetable (since 2026-12-31; learned from live
+  boards before): every company whose trains pick up or set down here
+  (`RailStationOperators`, read from memory, no National Rail call). Sorted;
+  empty for a station with no trains in the timetable.
 - `id` is the station's own id, whichever of its ids was asked for.
 - 400 for an id that is not `9100…`, 503 with the rail switch off or the
   station index still loading, 404 for an unknown station.
@@ -168,7 +204,7 @@ choice in station settings: not only those on its board right now.
 
 ### 3.7 `GET /stations/reach/9100…`
 Where the station's trains go directly, for "Going to" in setup and station
-settings. Learned, as operators are, not read from the board of the moment.
+settings. From the timetable, as operators are, not the board of the moment.
 
 ```json
 { "id": "9100STPADOM", "crs": "STP", "to": ["9100BDFORDM", "9100FRNDNLT", "…"],
@@ -176,14 +212,12 @@ settings. Learned, as operators are, not read from the board of the moment.
             "distance": "1.0 mi", "distanceMeters": 1590,
             "alsoHere": ["elizabeth-line", "tube"], "badges": [], "operators": ["TL", "XR"] }, "…"],
   "weights": { "9100FRNDNLT": 1, "9100BDFORDM": 0.42, "…": 0 },
-  "confident": true, "coverage": 0.93 }
+  "confident": true, "coverage": 1 }
 ```
 
-- `to`: every station a train from here was ever seen calling at
-  (`RailStationReach.KEEP_DAYS`: for good since 2026-12-30, was 35 days),
-  sorted. Learned from every stored board
-  (each stop reaches every later one, so one watched board teaches the
-  stations down its lines) and from the learning round.
+- `to`: every station a train boarded here can be left at, through a divide
+  or join too, in four ordinary weeks of Network Rail's full timetable
+  (since 2026-12-31; learned from live boards before), sorted.
 - `top` (reworked 2026-12-25 after a product and design review; owner: "show
   the popular big junction ones first, be smart about it"): up to 20
   suggestions, best first. The pool is the 30 places the most trains go, each
@@ -191,8 +225,8 @@ settings. Learned, as operators are, not read from the board of the moment.
   Each is scored `size + 3 x weight`, where `size` (`junctionSize`) is a
   point for each operator after the first (at most 3; an Elizabeth line or
   Overground roundel counts as that operator, never twice), 1 or 2 when the
-  station's own trains reach 75 or 150 places (its own `to`, one read a day per
-  station, `RailStationReach.reachSizes`), 1 for the Tube, the DLR or a tram,
+  station's own trains reach 75 or 150 places (its own `to`,
+  `RailStationReach.sizeOf`, from memory), 1 for the Tube, the DLR or a tram,
   1 for an airport or ferry port. Frequency is about a third of the score, so
   it orders stations of a size and a big station few trains reach does not
   lead. Ties: weight, then name. Each carries the station's short name,
@@ -202,30 +236,27 @@ settings. Learned, as operators are, not read from the board of the moment.
   searched station carries (§3.2). The app shows no operators line here: a
   station's operators include ones that never run from this station (Reading's
   CrossCountry from Paddington).
-- `weight` and `weights` (2026-12-25): how many trains were counted to a
-  station next to the busiest place trains from here go, 0 to 1 with two
-  decimals (1 for the busiest). Relative on purpose: counting began before any
-  total could be kept, so it is not a share of all trains. `weights` covers
+- `weight` and `weights` (2026-12-25): trains a day to a station next to
+  the busiest place trains from here go, 0 to 1 with two decimals (1 for the
+  busiest). Relative on purpose, so the words read the same at a big station
+  and a small one. `weights` covers
   every reached station with a count; the app says it in words under the
   name (`rail.dest.level.3|2|1`: "Lots of trains" at 0.75 and up, "Some
   trains" at 0.35 and up, "Fewer trains" below). Not a three-bar mark: that
   read as phone signal (owner, 2026-12-25).
-- `confident`: the station's own board has been seen in at least 90% of the
-  week's two-hour slots (04:00 to midnight, every day of the week) within 35
-  days (`RailStationReach.CONFIDENT_DAYS`; the slots are kept for good, the
-  trust lapses) (`RAIL_REACH_CONFIDENT_SHARE`, 0 to 1). Only then may a client say a
-  station is not reached. `coverage` is that share.
-- Reads the board of the moment first (the same call the app's own board
-  request makes, so no extra one), so a station opened for the first time
-  already knows its next few hours. A failed board still answers what is
-  learned.
+- `confident`: the timetable the record came from still stands (`tt.until`,
+  the next timetable change). Only then may a client say a station is not
+  reached; past it, until the next timetable is applied, the app hints.
+  `coverage` is 1 while confident, else 0 (it was the share of the week a
+  learned station had been watched; kept for builds that read it).
+- Answered from memory: no Firestore read and no National Rail call.
 - 400 for an id that is not `9100…`, 503 with the rail switch off or the
   station index still loading, 404 for an unknown station.
   `Cache-Control: private, max-age=600`.
 - App: "Going to" suggests `top` under "Popular from {station}"
   (`rail.dest.top_label`), 8 at first and "Show {count} more" for the rest
   (`rail.dest.more`); each row reads "RDG · 34 mi from PAD · Lots of trains"
-  (`rail.dest.distance_from`). With nothing learned it says "No suggestions
+  (`rail.dest.distance_from`). With nothing known it says "No suggestions
   yet. Search for any station." (`rail.dest.none_yet`).
   With `confident`, a searched station not in `to` is greyed, says "No direct
   trains from {station}" and cannot be picked; without it, the row says "No
@@ -236,19 +267,21 @@ settings. Learned, as operators are, not read from the board of the moment.
 Every National Rail station with a place, for the phone to measure itself
 (the banner's "near you") and to pair its own boards ("National Rail at
 Paddington"). `{ v: 1, count, stations: [[id, name, crs, lat, lon, tflIds?], ...] }`,
-ETag and `Cache-Control: public`. TfL-only stations and stations without a
-place are left out.
+ETag and `Cache-Control: public`. Stations only TfL's own trains call at
+(§3.2a, from their companies; 85 on the 2026-12-22 timetable) and stations
+without a place are left out. While no companies are held (no timetable yet)
+none are left out for that reason.
 
 - `tflIds` (sixth cell, since 2026-12-26, only where there are some): the TfL
   stop ids (NaPTAN and hub) at that station, from `RailInterchange.twinIds`:
   its own twins first, then the most name shared (up to 400 m), then the
   nearest stop within 500 m by place alone (`RAIL_TWIN_RADIUS_M`, at most
-  700). Each stop goes to one station. Only stations where the shared
-  companies index (`RailStationOperators.indexed`, the same on every worker)
-  holds a company other than London Overground (`LO`) or the Elizabeth line
-  (`XR`); unknown ones are left out until learned or imported. Until TfL's
-  stops and that index are loaded (about 15 s after a start) the list has no
-  sixth cells; the app fetches a list without any again within the hour.
+  700). Each stop goes to one station. Only stations whose companies
+  (`RailStationOperators.of`, the same on every worker) include one other
+  than London Overground (`LO`) or the Elizabeth line (`XR`). Until TfL's
+  stops and the companies are loaded (seconds after a start; none before the
+  first timetable is applied) the list has no sixth cells; the app fetches a
+  list without any again within the hour.
 - Builds from before read five cells and ignore the sixth.
 
 ## 4. Departures payload (`StationPredictions`, all three delivery paths)

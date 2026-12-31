@@ -210,52 +210,6 @@ export class RailBoardService {
         }
         return transformBoard(board, stationId, c => RailStationService.get(c)?.id) as unknown as StationPredictionResponse;
     }
-
-    /**
-     * The train companies on [crs]'s board either side of the one in front of
-     * the user: the two hours before now and the two to four hours after, one
-     * plain board each (up to 150 trains, no stops). For RailStationOperators,
-     * so a station's company list starts wider than its current board.
-     * `answered` counts the calls that came back, so a caller can tell "no
-     * companies" from "could not ask".
-     */
-    static async operatorsAround(
-        crs: string,
-        get: (url: string, headers: Record<string, string>) => Promise<{ status: number; data: any }> = async (url, headers) => {
-            const res = await axios.get(url, { headers, timeout: 6000, maxRedirects: 0, validateStatus: () => true });
-            return { status: res.status, data: res.data };
-        },
-        wait: (ms: number) => Promise<void> = ms => new Promise(resolve => setTimeout(resolve, ms)),
-    ): Promise<{ codes: string[]; answered: number }> {
-        // The switch is the caller's to check, as for fetchWith (board() and
-        // the operators endpoint both do).
-        if (!this.apiKey()) return { codes: [], answered: 0 };
-        const base = (process.env.NATIONALRAIL_LIVE_LDBWS_URL || DEFAULT_URL).replace(/\/$/, '');
-        const headers = { 'x-apikey': this.apiKey(), Accept: 'application/json' };
-        const codes = new Set<string>();
-        let answered = 0;
-        // One after the other, and the spike arrest asked again once, as the
-        // board itself is (BUSY_RETRY_MS).
-        for (const offset of [-WINDOW_MIN, FURTHEST_MIN]) {
-            const url = `${base}/GetDepartureBoard/${encodeURIComponent(crs.toUpperCase())}?numRows=150&timeOffset=${offset}&timeWindow=${WINDOW_MIN}`;
-            try {
-                let res = await get(url, headers);
-                if (isSpikeArrest(res.status, res.data)) {
-                    await wait(BUSY_RETRY_MS + Math.floor(Math.random() * (BUSY_RETRY_MS / 2 + 1)));
-                    res = await get(url, headers);
-                }
-                if (res.status < 200 || res.status >= 300 || !res.data || typeof res.data !== 'object') continue;
-                answered++;
-                for (const svc of services(res.data as LdbwsBoard)) {
-                    const code = String(svc.operatorCode || '').trim().toUpperCase();
-                    if (code) codes.add(code);
-                }
-            } catch {
-                // Not asked this time; the board's own companies still count.
-            }
-        }
-        return { codes: [...codes].sort(), answered };
-    }
 }
 
 /**

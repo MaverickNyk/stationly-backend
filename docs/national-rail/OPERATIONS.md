@@ -14,8 +14,6 @@ how to go live, and what to watch. Written 2026-12-19. Overview and links:
 | `NATIONALRAIL_MIN_VERSION_ANDROID`, `_IOS` | Backend env | `999` | The oldest app build offered the tile. `999` means none yet. Staging: Android `2.0`, iOS `1.2` (2026-12-20; the `.env` before it is `.env.bak-20261220-rail-ios`) |
 | `NATIONALRAIL_LIVE_API_KEY` | Backend env | none | The Rail Data Marketplace key, for the backend's own fetch when its cache is cold |
 | `WEB_RAIL_FETCHES_PER_HOUR` | Backend env | `600` | The website's own budget of National Rail calls, per worker, per hour |
-| `RAIL_REACH_FETCHES_PER_HOUR` | Backend env | `300` | Boards "Where are you going?" may fetch for a station not held, per worker, per hour; past it, the answer is what is learned |
-| `RAIL_OPERATORS_PROBES_PER_HOUR` | Backend env | `60` | Companies looks (two calls each) a learning server may start an hour from the companies route |
 | `RAIL_TWIN_RADIUS_M` | Backend env | `500` (at most 700) | How near a TfL stop must be to pair with a rail station by place alone; read when used, so `.env` counts |
 | `nationalrail.live.enabled` | Syncer property (env `NATIONALRAIL_LIVE_ENABLED`) | false | The Syncer may ask National Rail at all. The pinned switch: off, nothing turns it on |
 | `nationalrail.live.source` | Syncer property | `ldbws` | `ldbws` (live) or `fixture` (recorded boards, staging only) |
@@ -117,7 +115,6 @@ boards in that one cycle), and the website endpoint went 404, then 200.
 | App fetching | Rail boards are not asked for, and not counted, so a phone of rail boards never looks offline |
 | Banner | Gone: `rail.banner.show` is false unless the switch and the mode tile are on for that account and build, and `nationalRail.banner` is too |
 | Setup's operators and suggestions | `GET /stations/operators/:id` and `/stations/reach/:id`: 503 `rail_off` |
-| Learning round | Stops (`RailLearnRound` checks the switch as well as `nationalRail.learn`) |
 | Fares tile | Kept beside a saved rail station: National Rail's peak and off-peak times are fixed rules, not live data, and need nothing from National Rail |
 
 Off deletes nothing: saved stations, their settings, widgets and FCM topic
@@ -176,12 +173,14 @@ In this order. Nothing here has been done in production.
    is. `nationalRail.walkTime` stays off. `widget.nudge` (server, and
    `FLAG_WIDGET_NUDGE=true` in the env, as on staging) only after its cost has
    been watched on staging (`/internal/stream-stats`, `widgetNudge`).
-   Its pacing is per backend worker (WidgetNudgeService): staging's several
-   workers can nudge a phone up to once each per 10 minutes, production's one
-   worker exactly once.
-   Learning never runs in production (`RAIL_LEARNING` is off there): copy
-   staging's with `copyRailLearning.ts --prod` before the first users, and
-   again whenever staging has learned more ("Learning on staging only").
+   Its pacing is per backend worker (WidgetNudgeService): with one worker a
+   phone is nudged at most once per 10 minutes, and each extra worker could
+   add one more. Staging runs one (checked 2026-12-31); production's deploy
+   starts one (`pm2 start ... -i 1`), not checked on the server.
+   Before the first users, load the timetable staging was checked with:
+   `ops/rail-timetable.sh prod` ("Station companies and destinations"
+   below). It needs the backend deployed (step 3) and the stations seeded
+   (step 2), and it arms the reminder email.
    To try it on your own phone first: turn `nationalRail.enabled` on for the
    server only, then add your account to the app flags' users lists
    (`PUT /api/v1/admin/flags` with `users`, or `flagUsers.js add`; see
@@ -194,119 +193,318 @@ In this order. Nothing here has been done in production.
    Until its build is in the App Store, leave `NATIONALRAIL_MIN_VERSION_IOS`
    unset in production and the `ios` targets off.
 
-## Learning on staging only (`RAIL_LEARNING`, `copyRailLearning.ts`)
+## Station companies and destinations (Network Rail's full timetable)
 
-Owner, 2026-12-26: learning costs Firestore reads and writes and National
-Rail calls, so only staging learns; production reads what staging learned,
-copied by hand.
+A station's companies (station settings, search cards, the TfL pairs in the
+station list) and where its trains go directly ("Where are you going?", the
+greyed "No direct trains" rows) come from Network Rail's full timetable,
+loaded in two steps (owner, 2026-12-31: replaces learning from live boards,
+which was removed). The timetable is the plan, so diversions, specials and
+holiday changes do not get stored for good, and a station is complete from
+the first load.
 
-- `RAIL_LEARNING` (`on` or `off`); unset, it is on only when `APP_ENV` is
-  `staging`. Off: no listening to boards, no look either side of now in
-  station settings, no learning round, no writes. The server logs
-  `RAIL_LEARNING: on` or `off (reads only)` at start.
-- To copy, from a machine with both environments' Firebase keys:
+### The quick way: one command per environment
+
+A reminder email tells support when to do this (below). Then, from your Mac:
+
+1. **Download** on raildata.org.uk: "NWR Schedule" (Network Rail, Open
+   Government Licence 3), Data files, the newest
+   `CIF_ALL_FULL_DAILY_toc-full.json.gz` (about 140 MB). Take one made on or
+   after the day the old timetable ends: the build reads the four weeks
+   after the extract was made, so an earlier file still holds the old
+   trains. Keep it zipped.
+2. **Put it in the folder** `nr-timetable` beside `stationly-backend`
+   (`RAIL_TIMETABLE_INBOX` to use another). The newest file there is used.
+3. **Staging:** in `stationly-backend`, run
+
+   ```
+   ops/rail-timetable.sh staging
+   ```
+
+   It compiles and builds the data on the Mac (step 1 below: no Firestore,
+   no National Rail calls), runs the station check, uploads the data file
+   (about 4 MB) to staging, shows the dry run, asks (`yes`), writes only the
+   changed stations, waits until the backend holds them (a second dry run
+   finds nothing), copies the server's before-copy back to
+   `data/rail-timetable/`, and remembers which data file it loaded
+   (`data/rail-timetable/applied-staging.json`). The new build waits as
+   `latest-build.json` until it is loaded: a run that stops (new stations,
+   a "no") leaves the file staging was loaded with, and what production
+   gets, as they were.
+4. **Check the staging app:** station settings (companies) and "Where are
+   you going?" for a few big stations and one you know changed.
+5. **Production:** `ops/rail-timetable.sh prod`. It loads exactly the data
+   file staging was loaded with (checked by its SHA-256), with the same dry
+   run, question and wait. It refuses if a newer timetable file is waiting
+   in the folder than the one staging was loaded with, a production key that
+   is not production's, and a staging key that is (the project is read by
+   `applyRailTimetable.js --which-project`, the way the write reads it).
+
+Options: `--file <cif>` (staging: a file other than the newest), `--yes`
+(no question), `--ignore-new-stations` (load although the station check
+found possibly new stations). The ssh key and host come from
+`Env/<Staging|Prod>/ssh/connect.sh` beside the repo.
+
+**The station check** (staging, before anything is uploaded). The build
+lists places in the timetable that have passengers and a station code but
+are not one of our stations, leaving out the ones a person has already judged
+not National Rail (`src/data/nationalRail/notNationalRail.json`: Tyne and
+Wear Metro, Sheffield Supertram, the Underground's own platforms, Eurostar
+stations abroad, heritage lines). If any are left, the script lists them and
+stops. For each:
+
+- a real new National Rail station: add it to the station list
+  (`refreshRailStations.ts --naptan <file> --add <CRS> --write`), make the
+  Syncer's index (`makeRailCrsIndex.ts`), deploy the backend, run
+  `seedRailStations.ts --write` on staging and later production, and deploy
+  the Syncer (it asks National Rail by these codes);
+- not National Rail: add `"9100<TIPLOC>": "<why>"` to `notNationalRail.json`;
+- a platform of a station we have, under a code of its own: add it to
+  `CRS_ALIAS` (or `TIPLOC_ALIAS`) in `railSchedule.ts`, as Aberdare's second
+  platform (XCB, 2026-12-31; its trains also call at Aberdare's main code).
+
+Then run it again. It also lists our stations with no trains in the dates
+read (closed for works, seasonal, gone): reported only. A station that has
+really closed stays in the list until a person takes it out
+(`refreshRailStations.ts --remove-gone`), because people may have it saved.
+
+The 2026-12-22 extract's check, recorded: 59 codes, of which 58 not National
+Rail (added to the list) and XCB, Aberdare's second platform (now mapped to
+Aberdare; nothing in the data changed, as those trains also call at ABA's main code).
+
+### The reminder email
+
+`services/nationalRail/railTimetableReminder.ts`. Production's backend
+(`APP_ENV=production`; `RAIL_TIMETABLE_REMINDER=off` stops it, `=on` turns
+it on elsewhere) emails `RAIL_TIMETABLE_REMINDER_TO`, by default
+support@stationly.co.uk, through Resend: first 21 days before the timetable's
+`until` at 09:00 London, then every 7 days (14 and 7 days before, the day
+itself, then weekly) until a newer timetable is loaded on production, which
+moves `until`. The email has the steps above. For the December 2026
+timetable (until Saturday 15 May 2027): 24 April, 1 and 8 May, 15 May, then
+weekly.
+
+Cost: `until` comes from the copy in memory, so the hourly check (leader
+worker) reads nothing; when an email is due, one read and one write of
+`app_config/rail_timetable_reminder` claim it, so no two servers or workers
+both send it. A failed send gives the claim back and is tried the next hour.
+Each claim carries a token: giving it back and marking it sent happen in a
+transaction, only while the claim is still that sender's, so a slow send
+never undoes a newer one. `until` is the date most stations hold (dates
+over 240 days ahead left out), so one stray record cannot silence the
+email, and a timetable counts as loaded once most stations have it.
+
+By hand, on a server: `node dist/scripts/railTimetableReminder.js` (when the
+next email goes, what it says) and `--send-test [--to <address>]` (sends it
+now with "[Test]", no claim, the schedule unchanged).
+
+It needs production to hold a timetable (its first `ops/rail-timetable.sh
+prod`); before that it has no date and sends nothing. Staging was sent one
+test on 2026-12-31.
+
+### When something goes wrong
+
+The command stops at the first problem and says what it was. Nothing is
+written before the `yes`.
+
+| What it says | What it means | What to do |
+|---|---|---|
+| `no CIF_ALL_FULL_DAILY_toc-full*.json.gz in ...` | the folder is empty | download the file into `nr-timetable` |
+| `the file is not a whole .gz` | the download was cut short | download it again |
+| `the build refused this file` | not a full extract, or too little of it read (the build says which) | download the newest full extract again |
+| exits with code 3, lists possibly new stations | the timetable has codes our list does not | decide each one ("The station check" above), then run again |
+| `the server's backend has no timetable scripts` | that server runs a backend from before PR #214 | deploy the backend first |
+| `the ... server's key is for '...'` | the key does not match the environment named | check `Env/<Staging\|Prod>` and the server's `FIREBASE_KEY_PATH` |
+| `refused: the server holds no rail stations` | `railStations` not seeded there | `seedRailStations.ts --write --project <id>` (and `--prod`) first |
+| `refused: ... not the server's ...: a different station list` | the data was built against another station list | seed the same station list on that server, or rebuild from this repo |
+| `refused: this timetable stood until ...` | the data file is past its date | build from a newer download |
+| `... newer than the file staging was loaded with` (prod) | a newer download is waiting | run `ops/rail-timetable.sh staging` first |
+| `... changed since staging was loaded` / `is gone` (prod) | the data file staging used was edited or deleted | run staging again |
+| `the backend does not hold it all yet after 10 minutes` | the writes are done; the servers are slow to pick them up | run the dry run again later; it should say 0 |
+
+**Undoing a load.** The writes only ever make the stored records match a
+data file, so the way back is to apply the right one: rebuild from the file
+you meant (or keep the previous `rail-timetable-<date>.json` in
+`data/rail-timetable/`, while it is still in date) and run the command
+again. Only the stations that differ are written. The `before-` copy on the
+Mac shows exactly what each station held, for checking or for putting one
+back by hand.
+
+### The two steps the command runs
+
+**Get the file.** As above: `CIF_ALL_FULL_DAILY_toc-full.json.gz`. Keep it zipped.
+
+**Step 1, build** (anywhere; no Firestore, no National Rail calls, about 30 s and 750 MB):
 
 ```
-node dist/scripts/copyRailLearning.js --from-key <staging key> --to-key <target key>          # dry run
-node dist/scripts/copyRailLearning.js --from-key <staging key> --to-key <target key> \
-     --to-project <target project id> --write --prod [--prune]
+node dist/scripts/buildRailTimetable.js --file <CIF_ALL_FULL_DAILY_toc-full.json.gz> [--out <file>]
 ```
 
-  It copies `railStationOperators` and `railStationReach` whole (about 5,200
-  reads on staging and 5,200 writes on the target, only when run), stamped
-  `updatedAt` now, so the target's servers pick them up within 3 hours
-  (companies) and 10 minutes (destinations) with no restart. `--prune`
-  deletes target records staging does not have. Refused: the same project
-  without `--to-prefix`, a source under 200 records, a `--to-project` that
-  is not the target key's, a production target without `--prod`.
-- On a server that does not learn, the two stores are held like TfL's
-  reference data (`railLearningReplica.ts`): the syncing worker reads only
-  records changed since its checkpoint (`lastUpdatedTime`, which the copy
-  stamps) at boot and listens for more, keeps them in SQLite
-  (`rail_learning`) and memory; the other workers reread SQLite every 10
-  minutes. Every per-request read (a station's companies, its destinations,
-  the sizes search ranks by) is answered from memory. A restart costs about
-  two reads (checked on staging with `RAIL_LEARNING=off` for a few minutes,
-  then put back). A copy writes only new or changed records, and the target
-  reads each once.
-- When to copy: before the 10% step, and after any sweep or timetable
-  import worth having (say weekly while rolling out).
-- Costs now (2026-12-26): the companies index reads only stations changed
-  since its last look every 3 hours and everything once a day (was all 2,600
-  every 3 hours, about 21,000 reads a day per worker); destination counts
-  wait an hour in memory (were written every 5 minutes) and are saved on
-  shutdown; the learning round saves its place every 10 minutes (was every
-  minute). Checked on staging: a copy into `test_` collections, the guards,
-  a second run finding all the same (then deleted).
+It reads four ordinary weeks from the first Monday after the extract
+(holidays left out), takes each train's plan in force per date (a
+short-term plan over the permanent one; cancellations, buses, charters and
+freight left out), and follows divides and joins (the sleepers at Edinburgh,
+Machynlleth's coast portions) through stops no one boards at. Platforms filed
+under codes of their own (Elizabeth line at Paddington and Liverpool Street,
+HS1 at St Pancras, Ebbsfleet and Stratford International, Worcestershire
+Parkway's upper level) count as their station. Out comes one data file
+(`data/rail-timetable/rail-timetable-<date>.json` by default) with every
+station's record and the date it stands until (`until`: the next timetable
+change, from the permanent plans' end dates). It prints big stations' answers,
+the stations with no trains and the codes it could not place: check them.
+It refuses an extract that is not a full one, under 90% of dates read, too
+few trains, under 90% of stations found or under 90% of divides and joins matched.
 
+**Production's deploy** copies `dist/` but not `src/` and clears the
+server's `data/` folder (except SQLite) each time: the command uploads the
+data file just before applying, and copies the before-copy back to the Mac.
 
-### Kept for good (owner, 2026-12-30)
-
-Learned companies (`railStationOperators`) and destinations, slots and counts
-(`railStationReach`) no longer expire. Until 2026-12-30 each was dropped 35 days
-after it was last seen (`KEEP_DAYS = 35`), which would have emptied
-production's copy by itself about 35 days after the last copy, since production
-never learns. Now `KEEP_DAYS = Infinity` in both stores and `keptSince(now)` is
-the one place the cutoff is worked out; set a number there to bring expiry
-back. Same code on staging and production.
-
-What follows from it:
-- **Learning can stop.** Once a sweep finds almost nothing new, switch off
-  `nationalRail.learn` on staging and copy to production one last time. The plan
-  (2026-12-30): after the 2027-01-04 sweeps.
-- **A company or route that ends is not forgotten by itself.** Remove it by hand
-  in the staging record (delete the code from `ops`, or the station from `to`
-  and `n`, and set `updatedAt` to now so the companies index notices), then
-  copy again. A franchise change is the usual case. Servers drop it within
-  about 10 minutes, no restart: a fresh read replaces what a server holds,
-  and station search trusts the companies index over a server's older copy
-  (PR #211 review).
-- **"No direct trains" (`confident`)** still needs slots seen in the last 35
-  days (`RailStationReach.CONFIDENT_DAYS`): the slots are kept, the trust in
-  them lapses. With learning stopped, the app goes back to hinting a month or
-  so later instead of blocking a direct train that started since (PR #211
-  review).
-- **The timetable import's trust still lapses** 35 days after the last import
-  (`TIMETABLE_TRUST_DAYS` in `railStationReach.ts`): that is trust in a file
-  that may be out of date, not learned data. What the import wrote stays.
-
-## Quick learning sweep (`learnRailNow.ts`)
-
-Learning from boards people watch, plus the round (about 9 hours at 600
-calls an hour), is slow to cover 2,605 stations, and holidays teach nothing.
-One sweep looks at every station's live board once, unknown stations first,
-and records companies and destinations the same way, in about 2 hours.
+**Step 2, apply** (on the server, beside its backend):
 
 ```
-node dist/scripts/learnRailNow.js                                    # dry run: 10 stations, nothing written
-node dist/scripts/learnRailNow.js --crs CLJ,PAD                      # dry run of chosen stations
-node dist/scripts/learnRailNow.js --write --project <id>             # every station
-  [--only-unknown] [--limit <n>] [--calls-per-hour <n>]              # default 2,000, at most 3,000
+node dist/scripts/applyRailTimetable.js --data <file>                                  # dry run
+node dist/scripts/applyRailTimetable.js --data <file> --write --project <id> [--prod]
 ```
 
-- Needs the environment's Firebase key and `NATIONALRAIL_LIVE_API_KEY` (from
-  `.env` on a server); `--write` must name the key's own project.
-- One look sees the next two hours, so run it on a normal service day in the
-  daytime, and again on a Sunday for Sunday-only trains. It never decides
-  "no direct trains": that comes only from the timetable.
-- Budget: with the Syncer's usual 800 an hour and the round's 600, the
-  default stays well inside the licence's 5,000. A refused key (401, 403) or
-  a quota refusal (a 429 that is not the spike arrest) stops it;
-  `--only-unknown` carries on. A server error (5xx) only skips that station:
-  GLT gets a 500 every time and stopped both December sweeps early. Five in a
-  row stop it (National Rail itself down). Skipped stations are listed at the end.
-- Firestore: a sweep reads about 5,000 documents at start (stations, the
-  companies index) and saves every 500 stations (was every 50, which rewrote
-  big stations dozens of times). A company seen within 3 days is not written
-  again, so a sweep the day after another writes much less.
-- Staging, 2026-12-26: 533 of 2,605 stations had companies after two
-  holiday days. Sweeps are scheduled for Sunday 27 and Tuesday 29 December
-  at 10:30 (`~/learn-sweeps.sh`, pid in `~/learn-sweeps.pid`, logs
-  `~/learnRailNow-<date>.log`). Both stopped at GLT (see above). On 29
-  December 2,559 stations had companies; `~/learn-sweeps.sh` was rewritten
-  to sweep at 20:06 that evening, 30 Dec 10:30, Sunday 3 Jan 11:00 and
-  Monday 4 Jan 10:30 and 18:00 (logs `~/learnRailNow-<date>-<time>.log`).
-  Production: run it once before the 10% step.
+What is there comes from the backend's own copy in memory
+(`GET /internal/rail-data`, loopback and the ingest secret), so it reads no
+Firestore. Only stations whose companies, destinations, trains a day or
+`until` changed are written, each whole; stations the timetable does not
+have are marked `deleted: true`. Servers pick it up within minutes, no
+restart. Before writing it saves what was there beside the data file
+(`before-<project>-<time>.json`): a record of the old records, to check
+against or to put a station back by hand. It is not a one-step undo (see
+"When something goes wrong"). `--baseline-file <json>` compares against a
+saved copy instead of the backend's memory (a dry run away from the
+server); it writes nothing back by itself. Refused: old or foreign data, a backend not synced, data for another
+station list, `--project` not the key's own, production without `--prod`.
+Writes are batched by size (`BATCH_FIELDS`), since big stations hold
+hundreds of fields.
+
+**Staging, then production.** Apply on staging, check the app, then apply
+the same data file on production (owner): production gets exactly what
+staging was checked with, and nothing reads staging's database to copy it.
+The first apply, over learned records or an empty project, writes every
+station (about 5,200 writes, inside the free plan's 20,000 a day); after
+that only changes. Production's first apply also arms the reminder email:
+until production holds a timetable there is no `until` to remind about.
+
+**When.** At each timetable change (May and December; the reminder email
+says when) and, if wanted, monthly for short-term changes. Past `until`, if
+no new timetable is applied, the data stays and is still offered, but "no
+direct trains" is no longer said: the app goes back to hinting. `until` is at
+most 235 days after the extract and trusted at most 240 days ahead: May to
+December runs about 210 days (it was 200, which would have cut a May load's
+trust a week short).
+
+**How every server holds it** (`railDataReplica.ts`): like TfL's reference
+data. The syncing worker reads only records changed since its checkpoint
+(`lastUpdatedTime`, stamped by the apply) at boot and listens for more,
+keeping them in SQLite (table `rail_learning`, its old name kept so the
+checkpoint carries over) and memory; the other workers reread SQLite every
+10 minutes, swapping only when a record differs, and never write to it. A
+request never reads Firestore and never calls National Rail.
+
+`GET /internal/rail-data` (what the apply compares against) answers 503
+until the syncing worker's Firestore sync has succeeded since it started:
+after a failed one (quota) its copy may be old, so the apply refuses rather
+than compare against it. Restart the backend once Firestore answers again.
+
+While a timetable is being applied, the station list (`/stations/rail-index`)
+keeps its last whole TfL pairs until the companies have not changed for 15
+minutes (longer than an apply, and than a worker's reread), so a phone
+never keeps a half list for its week. On a project's first apply there is no
+last list: the plain one is served (phones check it again within the hour).
+
+**Divides and joins** are taken per pair of trains and date like plans: a
+short-term one (`O`, `N`) over the permanent one, each place once.
+
+Staging, 2026-12-30 and 31: extract of 22 December, window 3 to 30 January,
+`until` 15 May 2027; 623,434 trains, 2,602 stations with trains, 7,983 of
+8,182 divides and joins matched. Compared with what learning had: 97.4% of
+its links are in the timetable, 23,000 more are, and 40 more stations get
+companies (Harrow-on-the-Hill: Chiltern); the rest were learning's mistakes
+(sleeper boards, joining portions, football specials). Applied in two runs
+(the first ran out of the day's writes, which learning had used), then a dry
+run found nothing left. No trains in that window: Barlaston, Deighton
+(closed for the TransPennine upgrade), Dunrobin Castle, Manchester United FC,
+Norton Bridge, Ravensthorpe, Stanlow & Thornton, Tees-side Airport, Wedgwood.
+
+## Stations only TfL trains call at (hidden for now)
+
+**Decision (owner, 2026-12-31).** Overground and the Elizabeth line are their
+own modes in Stationly. At a station only their trains call at, a National
+Rail board would repeat the TfL board, with worse times. So until the next
+app release these stations are **hidden** under National Rail, and people
+add them under Overground or Elizabeth line as before. In the next release
+they come back with a card that points to the TfL board.
+
+**Which stations.** Those whose companies in the timetable
+(`railStationOperators`) are all `XR` (Elizabeth line) or `LO` (Overground),
+when the station's own TfL twins have each of those modes
+(`NationalRailSelection.onlyTflModes` in `src/services/nationalRailSelection.ts`).
+On the 2026-12-22 timetable that is 85: 67 Overground only (Hackney Central,
+Walthamstow Central, Chingford, Watford High Street, Canada Water...), 17
+Elizabeth line only (Bond Street, Tottenham Court Road, Canary Wharf,
+Woolwich, Ilford, Heathrow Terminal 4, Brentwood...) and Whitechapel (both).
+The full list is in `PROJECT_PLAN.md`, log 2026-12-31.
+
+**What stays a rail station:**
+- any station another company calls at, however rarely: Stratford, Liverpool
+  Street, Clapham Junction, Paddington (65 such stations have one of the two
+  lines plus another company);
+- any station whose companies are not known yet: before a project's first
+  timetable load nothing is hidden;
+- any station with no TfL twin in that mode, so nothing is left with no board
+  at all (none on staging: all 85 have their twin).
+
+**What users see:**
+
+| Where | These 85 stations |
+|---|---|
+| National Rail station search and nearby | Not listed |
+| Home banner ("National Rail near you"), `/stations/rail-index` | Not listed |
+| "Where are you going?" (search with `from`) | Listed: a rail board elsewhere shows their trains |
+| Overground and Elizabeth line search | Listed, as always |
+| Boards by id, the website's `/trains/` pages | Unchanged |
+
+`tflOnly` is sent as null everywhere for now: the app's card for it opens at
+the top of the station list, out of sight when the list is scrolled, so a tap
+looked like nothing happened.
+
+**Cost.** Worked out from the companies each server holds in memory: no
+Firestore reads or writes, no National Rail calls. It follows the timetable
+by itself: after a load, a station that gains another company comes back,
+and one that loses its other companies goes. The station list changes ETag
+then, and phones pick it up within their usual week (an hour if it has no
+pairs).
+
+**Check it** (staging, with the app key header `X-Stationly-Key`):
+- `GET /stations/search?mode=national-rail&searchKey=Hackney%20Central` →
+  `[]`; `searchKey=Stratford` → Stratford (London) first.
+- `GET /stations/search?mode=national-rail&searchKey=Walthamstow&from=9100LIVST`
+  → Walthamstow Central (a destination).
+- `GET /stations/rail-index` → 2,526 stations on the 2026-12-22 timetable
+  (2,611 without this rule).
+- To see the effect on a phone straight away, clear the app's data: it keeps
+  the station list for up to a week.
+
+**Next app release (to do, `PROJECT_PLAN.md` Phase 8):**
+1. App: open the `tflOnly` card beside the tapped station (or scroll to it),
+   on Android and iOS, in both themes. Decide Whitechapel: a card that offers
+   either board, or leave it hidden.
+2. Backend: send `tflOnly` from `NationalRailSelection.tflOnlyOf` (one TfL
+   mode) in search rows, and stop leaving the stations out of search and
+   nearby, but only for app versions with the fixed card (a version floor,
+   as `nationalRailGate.ts` does). Older versions keep them hidden.
+3. Keep them out of the station list and the banner for every version: a
+   rail banner should not suggest an Overground station.
+4. Update `CONTRACT.md` §3.2a and this section.
+
+**Undo.** Revert the change in `nationalRailSelection.ts` (`leftToTfl` in
+`search`), `railStationService.ts` (`RailIndexTwins.tflOnly`) and
+`stationController.ts` (`railIndexTwins` memo), and deploy the backend. No
+data to change.
 
 ## Refreshing the station list (`refreshRailStations.ts`)
 
@@ -345,62 +543,6 @@ active in NaPTAN is only reported, since people may have it saved
 (`--remove-gone` takes them out). A new station without a code is left out.
 
 
-## Timetable import (what usually runs at each station)
-
-Setup's operator plates, "Where trains from here go" and the greyed "No direct
-trains from ..." rows come from what is known about each station. Learning
-(railStationOperators.ts, railStationReach.ts, the learning round) only knows
-what it has seen run, so a quiet day (Christmas) or a Sunday-only train leaves
-gaps. National Rail's timetable fills them at once:
-
-1. raildata.org.uk (the Rail Data Marketplace account), "Darwin Timetable
-   Files", Data files: download the newest `PPTimetable_<ts>_v8.xml.gz` and the
-   `PPTimetable_<ts>_ref_v99.xml.gz` of the same run. Put both in
-   `data/darwin/` (gitignored) on the backend server, or anywhere with `--dir`.
-2. Dry run, then write, with that environment's service account:
-
-   ```
-   FIREBASE_KEY_PATH=<key> node dist/scripts/importRailTimetable.js
-   FIREBASE_KEY_PATH=<key> node dist/scripts/importRailTimetable.js --write --project <id>
-   ```
-
-   The dry run lists every service date in the file with its trains and how
-   it was read (a file holds about two days, plus a few trains either side):
-   - "whole day, counted": compared with the fullest date after scaling each
-     by its kind of day (a Saturday runs about 85% of a weekday's trains, a
-     Sunday about 60%), so a whole Sunday is never mistaken for a partial one;
-   - "holiday": a bank holiday (`src/utils/bankHolidays.ts`, the same list the
-     Fares card uses), or any day from Christmas Eve to 2 January. Its trains
-     add operators and destinations but it never counts as a weekday,
-     Saturday or Sunday read. A file holding only holidays writes nothing;
-   - "edge of the snapshot": too few trains to be a whole day; left out.
-
-   It then prints the trains on whole days, how many divides and joins it
-   could follow, and a few big stations' operators and destinations (Kings
-   Cross, St Pancras, Reading, Manchester Airport, Gatwick, Oxford, Birmingham
-   New Street, Bicester Village): check them before `--write`.
-3. Do it on three days of an ordinary week: a weekday, a Saturday and a Sunday.
-   Until all three are in (within 35 days, `TIMETABLE_TRUST_DAYS`), the import
-   only adds operators and
-   destinations; with all three, a station missing from where a station's
-   trains go means no direct trains, and setup greys it out. That trust lapses
-   by itself 35 days after the last import, back to learning's rule (the
-   destinations it wrote stay: learned data is kept for good). Top up
-   the bank holiday list once a year (it runs to the end of 2027).
-
-It refuses a file with fewer than 12,000 passenger trains per whole weekday
-(10,200 per Saturday, 7,200 per Sunday: a broken or partial file), and never
-trusts "no direct trains" when it could not follow
-the file's divides and joins (a portion's stations would look unreachable) or
-found trains at under 90% of stations (its places not matched to ours). It
-leaves out charters, buses, ships and empty trains.
-A re-run of the same file adds nothing twice. It costs one read per rail
-station (2,600) and about 5,200 writes.
-
-Later, automatic: the Syncer's `DarwinTimetableFeedClient` is a stub waiting
-for the timetable feed's credentials (`DARWIN_TIMETABLE_FEED_URL`, `_USERNAME`,
-`_PASSWORD`); with them, a daily load could run this import every night.
-
 ## Launch plan (owner, 2026-12-25)
 
 The owner's plan: send both apps for review (about a week), wait about a week
@@ -415,9 +557,10 @@ owner's to approve; nothing here has been done in production.
    `NATIONALRAIL_MIN_VERSION_ANDROID` / `_IOS` set to the builds being
    submitted, then the Syncer. Old apps see nothing different: every rail
    gate is closed and they send no account.
-2. `nationalRail.learn` (server) on, if the quota allows, so setup's
-   suggestions and operator lists are filled in by launch day (it learns every
-   station within `RAIL_LEARN_CALLS_PER_HOUR`; a full pass takes days).
+2. The timetable loaded in production with `ops/rail-timetable.sh prod`
+   ("Station companies and destinations"), so setup's suggestions and
+   company lists are complete on launch day, and the reminder email has its
+   date.
 3. Your own phone and the testers': `nationalRail.enabled` on for the server
    only, then your accounts added to `nationalRail.enabled`, `nationalRail.mode`
    and `nationalRail.banner` (admin console, Flags, "Before everyone"). The
@@ -529,29 +672,15 @@ The Syncer has a ceiling of its own (code review, 2026-12-25): at most
 default 3,500, 0 for none) in any 60 minutes, counted per minute. A call
 over it is not sent: the station is treated as a refused one (429), so every
 board backs off and comes back once the oldest minute drops out. 3,500 leaves
-1,500 of the licence's 5,000 for the website, the backend's own fetches and
-the learning round. The website adds up to
+1,500 of the licence's 5,000 for the website and the backend's own fetches.
+The website adds up to
 `WEB_RAIL_FETCHES_PER_HOUR` per worker on top, and the backend's own fetch adds
 a call when a phone asks for a board the cache does not hold.
 
-Learning, on top of the watched boards (2026-12-24):
-
-- The learning round (flag `nationalRail.learn`, server only) spends
-  `RAIL_LEARN_CALLS_PER_HOUR` (default 600, capped at 3,000) on one plain
-  board a station, every station in turn: about 9 hours for all 2,600 (most
-  cost two calls), at a different time each day, so every time of day and
-  every weekday is seen over the weeks. Stations with a live board held are skipped. A refused key, a quota
-  refusal or five server errors in a row pause it for 15 minutes; one
-  station's server error only skips that station (`railFailure.ts`, shared
-  with the sweep: GLT gets a 500 every time, and until PR #211 the round asked
-  it every 15 minutes and never moved on). With the watched boards above
-  (up to about 870 an hour for 4 stations), 600 keeps staging under 1,500.
-- Operators: one look two hours either side of now, at most once a day per
-  station, only for stations whose settings are opened (2 calls).
-- `GET /stations/reach` shares the board call the app makes anyway.
-- When National Rail's timetable feed is taken (owner: a download and
-  credentials), reach and operators come from it and the round can drop to
-  a check.
+Station companies and destinations cost no National Rail calls: they come
+from the timetable file ("Station companies and destinations"). Learning from
+live boards (the round, the sweeps, the looks either side of now), which
+spent up to 600 to 3,000 calls an hour, was removed on 2026-12-31.
 
 The Syncer logs every cycle:
 
