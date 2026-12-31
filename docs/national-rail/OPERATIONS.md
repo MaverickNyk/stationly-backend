@@ -173,9 +173,10 @@ In this order. Nothing here has been done in production.
    is. `nationalRail.walkTime` stays off. `widget.nudge` (server, and
    `FLAG_WIDGET_NUDGE=true` in the env, as on staging) only after its cost has
    been watched on staging (`/internal/stream-stats`, `widgetNudge`).
-   Its pacing is per backend worker (WidgetNudgeService): staging's several
-   workers can nudge a phone up to once each per 10 minutes, production's one
-   worker exactly once.
+   Its pacing is per backend worker (WidgetNudgeService): with one worker a
+   phone is nudged at most once per 10 minutes, and each extra worker could
+   add one more. Staging runs one (checked 2026-12-31); production's deploy
+   starts one (`pm2 start ... -i 1`), not checked on the server.
    Before the first users, load the timetable staging was checked with:
    `ops/rail-timetable.sh prod` ("Station companies and destinations"
    below). It needs the backend deployed (step 3) and the stations seeded
@@ -428,6 +429,82 @@ companies (Harrow-on-the-Hill: Chiltern); the rest were learning's mistakes
 run found nothing left. No trains in that window: Barlaston, Deighton
 (closed for the TransPennine upgrade), Dunrobin Castle, Manchester United FC,
 Norton Bridge, Ravensthorpe, Stanlow & Thornton, Tees-side Airport, Wedgwood.
+
+## Stations only TfL trains call at (hidden for now)
+
+**Decision (owner, 2026-12-31).** Overground and the Elizabeth line are their
+own modes in Stationly. At a station only their trains call at, a National
+Rail board would repeat the TfL board, with worse times. So until the next
+app release these stations are **hidden** under National Rail, and people
+add them under Overground or Elizabeth line as before. In the next release
+they come back with a card that points to the TfL board.
+
+**Which stations.** Those whose companies in the timetable
+(`railStationOperators`) are all `XR` (Elizabeth line) or `LO` (Overground),
+when the station's own TfL twins have each of those modes
+(`NationalRailSelection.onlyTflModes` in `src/services/nationalRailSelection.ts`).
+On the 2026-12-22 timetable that is 85: 67 Overground only (Hackney Central,
+Walthamstow Central, Chingford, Watford High Street, Canada Water...), 17
+Elizabeth line only (Bond Street, Tottenham Court Road, Canary Wharf,
+Woolwich, Ilford, Heathrow Terminal 4, Brentwood...) and Whitechapel (both).
+The full list is in `PROJECT_PLAN.md`, log 2026-12-31.
+
+**What stays a rail station:**
+- any station another company calls at, however rarely: Stratford, Liverpool
+  Street, Clapham Junction, Paddington (65 such stations have one of the two
+  lines plus another company);
+- any station whose companies are not known yet: before a project's first
+  timetable load nothing is hidden;
+- any station with no TfL twin in that mode, so nothing is left with no board
+  at all (none on staging: all 85 have their twin).
+
+**What users see:**
+
+| Where | These 85 stations |
+|---|---|
+| National Rail station search and nearby | Not listed |
+| Home banner ("National Rail near you"), `/stations/rail-index` | Not listed |
+| "Where are you going?" (search with `from`) | Listed: a rail board elsewhere shows their trains |
+| Overground and Elizabeth line search | Listed, as always |
+| Boards by id, the website's `/trains/` pages | Unchanged |
+
+`tflOnly` is sent as null everywhere for now: the app's card for it opens at
+the top of the station list, out of sight when the list is scrolled, so a tap
+looked like nothing happened.
+
+**Cost.** Worked out from the companies each server holds in memory: no
+Firestore reads or writes, no National Rail calls. It follows the timetable
+by itself: after a load, a station that gains another company comes back,
+and one that loses its other companies goes. The station list changes ETag
+then, and phones pick it up within their usual week (an hour if it has no
+pairs).
+
+**Check it** (staging, with the app key header `X-Stationly-Key`):
+- `GET /stations/search?mode=national-rail&searchKey=Hackney%20Central` →
+  `[]`; `searchKey=Stratford` → Stratford (London) first.
+- `GET /stations/search?mode=national-rail&searchKey=Walthamstow&from=9100LIVST`
+  → Walthamstow Central (a destination).
+- `GET /stations/rail-index` → 2,526 stations on the 2026-12-22 timetable
+  (2,611 without this rule).
+- To see the effect on a phone straight away, clear the app's data: it keeps
+  the station list for up to a week.
+
+**Next app release (to do, `PROJECT_PLAN.md` Phase 8):**
+1. App: open the `tflOnly` card beside the tapped station (or scroll to it),
+   on Android and iOS, in both themes. Decide Whitechapel: a card that offers
+   either board, or leave it hidden.
+2. Backend: send `tflOnly` from `NationalRailSelection.tflOnlyOf` (one TfL
+   mode) in search rows, and stop leaving the stations out of search and
+   nearby, but only for app versions with the fixed card (a version floor,
+   as `nationalRailGate.ts` does). Older versions keep them hidden.
+3. Keep them out of the station list and the banner for every version: a
+   rail banner should not suggest an Overground station.
+4. Update `CONTRACT.md` §3.2a and this section.
+
+**Undo.** Revert the change in `nationalRailSelection.ts` (`leftToTfl` in
+`search`), `railStationService.ts` (`RailIndexTwins.tflOnly`) and
+`stationController.ts` (`railIndexTwins` memo), and deploy the backend. No
+data to change.
 
 ## Refreshing the station list (`refreshRailStations.ts`)
 

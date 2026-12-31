@@ -75,9 +75,10 @@ export class DataCacheService {
      *
      * Limit: another worker cannot tell whether the syncing worker's sync
      * succeeded, so with several workers it answers from SQLite even after a
-     * failed sync. Staging and production run one worker (PM2 instances 1),
-     * where this cannot happen; give followers a shared marker before running
-     * more.
+     * failed sync. Staging runs one worker (PM2 instances 1, checked
+     * 2026-12-31) and production's deploy starts one (`-i 1`; the live stream
+     * needs one too), where this cannot happen; give followers a shared
+     * marker before running more.
      */
     static railDataSynced(): boolean {
         return this.isReady && (!this.syncs || this.syncedOnce);
