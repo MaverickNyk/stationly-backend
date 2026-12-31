@@ -10,6 +10,8 @@ import { StationStatusService } from '../services/stationStatusService';
 import { SessionMaintenanceService } from '../services/sessionMaintenanceService';
 import { WidgetNudgeService } from '../services/widgetNudgeService';
 import { FeatureFlagService, flagEnv } from '../services/featureFlagService';
+import { RailDataReplica, RAIL_DATA_COLLECTIONS } from '../services/nationalRail/railDataReplica';
+import { RailStationService } from '../services/railStationService';
 
 /**
  * Machine-to-machine ingest from the StationlySyncer (same host).
@@ -266,6 +268,32 @@ router.post('/maintenance/reindex-watch', guard, async (_req: Request, res: Resp
     } catch (e: any) {
         console.error('INTERNAL: ❌ watch reindex failed', e);
         return res.status(500).json({ error: e?.message ?? 'reindex failed' });
+    }
+});
+
+/**
+ * The rail station data this server holds (`railStationOperators`,
+ * `railStationReach`: the copy every server keeps in memory and SQLite,
+ * railDataReplica.ts), and its rail station ids, for applyRailTimetable.ts
+ * to compare the timetable against without reading Firestore (owner,
+ * 2026-12-30). Read-only. Not synced since starting, or the syncing
+ * worker's Firestore sync failed (quota): 503, so an old or half-filled copy
+ * is never taken for the whole (PR #214 review). A worker that does not sync
+ * rereads the syncing worker's SQLite first; the syncing worker answers from
+ * memory, which is ahead of SQLite while a write is in flight.
+ */
+router.get('/rail-data', guard, async (_req: Request, res: Response) => {
+    try {
+        if (!DataCacheService.railDataSynced()) return res.status(503).json({ error: 'Service Unavailable', message: 'Rail data not synced from Firestore since starting: try again later.' });
+        if (DataCacheService.railDataFollows()) await RailDataReplica.loadLocal();
+        return res.json({
+            at: Date.now(),
+            stations: RailStationService.all().map(s => s.id).sort(),
+            collections: Object.fromEntries(RAIL_DATA_COLLECTIONS.map(name => [name, Object.fromEntries(RailDataReplica.docs[name])])),
+        });
+    } catch (e: any) {
+        console.error('INTERNAL: ❌ rail-data read failed', e);
+        return res.status(500).json({ error: e?.message ?? 'read failed' });
     }
 });
 

@@ -25,13 +25,10 @@ import { RailBoardService, RailUnavailableError, RailUnknownStationError, isBusy
 import { PredictionCache } from '../services/predictionCache';
 import { railCrsIndex } from '../scripts/makeRailCrsIndex';
 import { RailInterchange, TflStop, nameReach, nameWords, sharesName } from '../services/nationalRail/railInterchange';
-import { RailStationOperators, operatorCodesIn, operatorsByStation, railLearningOn } from '../services/nationalRail/railStationOperators';
-import { plan as copyPlan, refusal as copyRefusal } from '../scripts/copyRailLearning';
-import { RailLearningReplica } from '../services/nationalRail/railLearningReplica';
-import { sweepBudget, sweepOrder, afterFailure, SERVER_ERRORS_IN_A_ROW, SAVE_EVERY } from '../scripts/learnRailNow';
 import { parseNaptanRail, refresh, shortNameOf } from '../scripts/refreshRailStations';
-import { RailStationReach, reachPairs, londonSlot, coverageOf, SERVICE_SLOTS } from '../services/nationalRail/railStationReach';
-import { RailLearnRound } from '../services/nationalRail/railLearnRound';
+import { RailStationOperators } from '../services/nationalRail/railStationOperators';
+import { RailStationReach } from '../services/nationalRail/railStationReach';
+import { RailDataReplica, copyDiffers } from '../services/nationalRail/railDataReplica';
 
 // National Rail is ON in these suites, as on staging; railSwitch.test.ts covers off.
 process.env.FLAG_NATIONAL_RAIL_ENABLED = 'true';
@@ -135,183 +132,48 @@ test('station list refresh: NaPTAN rail stops read, new ones added, moves and re
     assert.deepStrictEqual(r.rows.map(x => x.naptanId), [...r.rows.map(x => x.naptanId)].sort());
 });
 
-test('learning on staging only, copied to production by hand (2026-12-26)', async () => {
-    assert.strictEqual(railLearningOn({ APP_ENV: 'staging' }), true);
-    assert.strictEqual(railLearningOn({ APP_ENV: 'production' }), false);
-    assert.strictEqual(railLearningOn({}), false, 'a laptop reads only');
-    assert.strictEqual(railLearningOn({ APP_ENV: 'production', RAIL_LEARNING: 'on' }), true);
-    assert.strictEqual(railLearningOn({ APP_ENV: 'staging', RAIL_LEARNING: 'off' }), false);
-
-    // Off: a station's companies come from what is stored, with no look either side of now and no write.
-    const origStore = RailStationOperators.store, origNow = RailStationOperators.now, origLearn = RailStationOperators.learning;
-    const now = Date.UTC(2026, 11, 26, 12);
-    const merges: string[] = [];
-    RailStationOperators.now = () => now;
-    RailStationOperators.store = {
-        read: async () => ({ ops: { GW: now - 86_400_000 }, probedAt: 0 }),
-        merge: async id => { merges.push(id); },
-    };
+test('companies and destinations come from the timetable copy in memory (2026-12-31)', () => {
+    const day = 86_400_000;
+    const now = Date.UTC(2027, 0, 5, 12);
+    const origNow = RailStationReach.now;
+    RailStationService.replaceAll(FIXTURE);
+    RailDataReplica.reset();
+    RailStationReach.now = () => now;
     try {
-        RailStationOperators.learning = false;
-        assert.deepStrictEqual(await RailStationOperators.list('9100READONLY', 'ROX'), ['GW']);
-        await RailStationOperators.flush();
-        assert.deepStrictEqual(merges, [], 'nothing written');
+        assert.strictEqual(RailStationOperators.size(), 0, 'before the copy is read, or before the first timetable');
+        assert.deepStrictEqual(RailStationOperators.of('9100PADTON'), []);
+        const before = RailStationOperators.stamp();
+        RailDataReplica.docs.railStationOperators.set('9100PADTON', { ops: { XR: now, GW: now, HX: now, junk: 'x' }, lastUpdatedTime: now });
+        assert.deepStrictEqual(RailStationOperators.of('9100PADTON'), ['GW', 'HX', 'XR'], 'sorted; a malformed field is no company');
+        assert.notStrictEqual(RailStationOperators.stamp(), before, 'the station list\'s memo is rebuilt');
+
+        RailDataReplica.docs.railStationReach.set('9100WATRLMN', {
+            to: { '9100WOKING': now, '9100WATFDJ': now, junk: 'x' },
+            n: { '9100WOKING': 120, '9100WATFDJ': 30 },
+            tt: { until: now + 100 * day },
+        });
+        const r = RailStationReach.get('9100WATRLMN');
+        assert.deepStrictEqual(r.to, ['9100WATFDJ', '9100WOKING']);
+        assert.deepStrictEqual(r.top.map(t => [t.name, t.weight]), [['Woking', 1], ['Watford Junction', 0.25]], 'most trains first, next to the busiest');
+        assert.deepStrictEqual(r.weights, { '9100WOKING': 1, '9100WATFDJ': 0.25 });
+        assert.strictEqual(r.confident, true, 'the timetable stands: "no direct trains" may be said');
+        assert.strictEqual(r.coverage, 1);
+        assert.strictEqual(RailStationReach.sizeOf('9100WATRLMN'), 2, 'a malformed destination is not counted');
+        assert.strictEqual(RailStationReach.sizeOf('9100NONE'), 0);
+
+        RailStationReach.now = () => now + 101 * day;
+        assert.strictEqual(RailStationReach.get('9100WATRLMN').confident, false, 'past the next timetable change, not applied: hinting only');
+        assert.deepStrictEqual(RailStationReach.get('9100WATRLMN').to, ['9100WATFDJ', '9100WOKING'], 'still offered');
+
+        // A record learning left (no trust date), and one marked by hand.
+        RailDataReplica.docs.railStationReach.set('9100KNGX', { to: { '9100STPX': 1 }, n: {}, slots: { '1-04': now } });
+        assert.deepStrictEqual(RailStationReach.get('9100KNGX'), { to: ['9100STPX'], top: [], weights: {}, confident: false, coverage: 0 });
+        RailDataReplica.docs.railStationReach.set('9100KNGX', { to: { '9100STPX': 1 }, n: {}, timetable: true });
+        assert.strictEqual(RailStationReach.get('9100KNGX').confident, true);
+        assert.deepStrictEqual(RailStationReach.get('9100NOCOORD'), { to: [], top: [], weights: {}, confident: false, coverage: 0 }, 'nothing known');
     } finally {
-        RailStationOperators.store = origStore; RailStationOperators.now = origNow; RailStationOperators.learning = origLearn;
-    }
-
-    // The copy: every record, what is the same counted, target-only ones listed; the guards.
-    const src = new Map<string, unknown>([['9100A', { ops: { GW: 1 }, updatedAt: 5 }], ['9100B', { ops: { SW: 2 }, updatedAt: 6 }]]);
-    const dst = new Map<string, unknown>([['9100A', { ops: { GW: 1 }, updatedAt: 9 }], ['9100Z', { ops: {} }]]);
-    assert.deepStrictEqual(copyPlan(src, dst), { copy: ['9100B'], same: ['9100A'], prune: ['9100Z'] }, 'an unchanged record is not written again');
-    assert.deepStrictEqual(copyPlan(new Map([['9100A', { ops: { GW: 1, SW: 2 } }]]), new Map([['9100A', { ops: { SW: 2, GW: 1 }, lastUpdatedTime: 3 }]])).copy, [], 'key order and stamps do not count');
-    assert.deepStrictEqual(copyPlan(src, new Map([['9100Z', { deleted: true }]])).prune, [], 'marked deleted already');
-    const base = { from: 'mindthetimefcm', to: 'target-live', toProject: 'target-live', prefix: '', write: true, prod: true, sourceSize: 2600 };
-    assert.strictEqual(copyRefusal(base), null);
-    assert.match(copyRefusal({ ...base, to: 'mindthetimefcm', toProject: 'mindthetimefcm' })!, /same project/);
-    assert.strictEqual(copyRefusal({ ...base, to: 'mindthetimefcm', toProject: 'mindthetimefcm', prefix: 'test_' }), null);
-    assert.match(copyRefusal({ ...base, to: 'mindthetimefcm', toProject: 'mindthetimefcm', prefix: '--write' })!, /letters, digits/,
-        'a flag taken as the prefix is refused (PR #208 review)');
-    assert.match(copyRefusal({ ...base, sourceSize: 10 })!, /only 10 records/);
-    assert.match(copyRefusal({ ...base, toProject: 'other' })!, /--to-project target-live/);
-    assert.match(copyRefusal({ ...base, to: 'app-prod', toProject: 'app-prod', prod: false })!, /--prod/);
-    assert.strictEqual(copyRefusal({ ...base, write: false, toProject: undefined }), null, 'a dry run needs no project');
-});
-
-test('production reads the copy in memory, never Firestore per request (2026-12-26)', async () => {
-    const origOps = RailStationOperators.store, origReach = RailStationReach.store, origNow = RailStationOperators.now;
-    const now = Date.UTC(2026, 11, 26, 12);
-    RailStationOperators.now = () => now;
-    try {
-        RailLearningReplica.docs.railStationOperators.set('9100COPYOPS', { ops: { GW: now - 86_400_000, junk: 'x' }, lastUpdatedTime: now });
-        RailLearningReplica.docs.railStationReach.set('9100COPYREACH', { to: { '9100PADTON': now - 3_600_000 }, n: { '9100PADTON': 40 }, slots: {}, lastUpdatedTime: now });
-        RailLearningReplica.install();
-        assert.deepStrictEqual(await RailStationOperators.store.read('9100COPYOPS'), { ops: { GW: now - 86_400_000 }, probedAt: 0 });
-        assert.strictEqual(await RailStationOperators.store.read('9100NONE'), null);
-        assert.deepStrictEqual((await RailStationReach.store.read('9100COPYREACH'))!.n, { '9100PADTON': 40 });
-        assert.strictEqual((await RailStationOperators.store.since!(now - 1)).ops.size, 1, 'changed since');
-        assert.strictEqual((await RailStationOperators.store.since!(now)).ops.size, 0);
-        await RailStationOperators.store.merge('9100COPYOPS', { XR: now });
-        assert.deepStrictEqual(RailLearningReplica.docs.railStationOperators.get('9100COPYOPS').ops.XR, undefined, 'writes go nowhere');
-    } finally {
-        RailStationOperators.store = origOps; RailStationReach.store = origReach; RailStationOperators.now = origNow;
-        (RailLearningReplica as any).installed = false;
-        RailLearningReplica.docs.railStationOperators.clear(); RailLearningReplica.docs.railStationReach.clear();
-    }
-});
-
-test('companies index: a whole read once a day, only changed stations in between (2026-12-26)', async () => {
-    const origStore = RailStationOperators.store, origNow = RailStationOperators.now;
-    let now = Date.UTC(2026, 11, 26, 12);
-    const calls: string[] = [];
-    RailStationOperators.now = () => now;
-    RailStationOperators.store = {
-        read: async () => null, merge: async () => {},
-        all: async () => { calls.push('all'); return new Map([['9100PADTON', { GW: now }]]); },
-        since: async ms => { calls.push(`since ${ms}`); return { ops: new Map([['9100EUSTON', { VT: now }]]), newest: now }; },
-    };
-    try {
-        await RailStationOperators.loadIndex();
-        const stamp = RailStationOperators.indexStamp();
-        now += 3 * 3_600_000;
-        await RailStationOperators.loadIndex();
-        assert.deepStrictEqual(calls.map(c => c.split(' ')[0]), ['all', 'since']);
-        assert.deepStrictEqual(RailStationOperators.indexed('9100PADTON'), ['GW']);
-        assert.deepStrictEqual(RailStationOperators.indexed('9100EUSTON'), ['VT'], 'the changed station joins');
-        assert.notStrictEqual(RailStationOperators.indexStamp(), stamp, 'pairs built from it are rebuilt');
-        now += 25 * 3_600_000;
-        await RailStationOperators.loadIndex();
-        assert.strictEqual(calls[calls.length - 1], 'all', 'a whole read after a day');
-    } finally {
-        RailStationOperators.store = origStore; RailStationOperators.now = origNow;
-    }
-});
-
-test('companies index: a restart starts from the copy kept on this machine (2026-12-27)', async () => {
-    const origStore = RailStationOperators.store, origNow = RailStationOperators.now, origSnap = RailStationOperators.snapshot;
-    let now = Date.UTC(2026, 11, 27, 12);
-    const calls: string[] = [];
-    let kept: any = null;
-    RailStationOperators.now = () => now;
-    RailStationOperators.store = {
-        read: async () => null, merge: async () => {},
-        all: async () => { calls.push('all'); return new Map([['9100PADTON', { GW: now }]]); },
-        since: async ms => { calls.push(`since ${ms}`); return { ops: new Map(), newest: ms }; },
-    };
-    RailStationOperators.snapshot = { load: async () => kept, save: async s => { kept = { ...s, index: new Map(s.index) }; } };
-    try {
-        RailStationOperators.reset();
-        await RailStationOperators.loadIndex();
-        await new Promise(r => setImmediate(r));
-        assert.ok(kept, 'a whole read is kept');
-        // A restart an hour later: no whole read, just the changes since.
-        RailStationOperators.reset();
-        now += 3_600_000;
-        await RailStationOperators.loadIndex();
-        assert.deepStrictEqual(calls.map(c => c.split(' ')[0]), ['all', 'since']);
-        assert.deepStrictEqual(RailStationOperators.indexed('9100PADTON'), ['GW'], 'the kept stations are there');
-        assert.ok(RailStationOperators.indexLoaded());
-        // A copy more than a day old is read whole again.
-        RailStationOperators.reset();
-        now += 24 * 3_600_000;
-        await RailStationOperators.loadIndex();
-        assert.strictEqual(calls[calls.length - 1], 'all');
-        // A broken copy is no copy.
-        RailStationOperators.reset();
-        RailStationOperators.snapshot = { load: async () => { throw new Error('disk'); }, save: async () => {} };
-        await RailStationOperators.loadIndex();
-        assert.strictEqual(calls[calls.length - 1], 'all');
-    } finally {
-        RailStationOperators.store = origStore; RailStationOperators.now = origNow; RailStationOperators.snapshot = origSnap;
-        RailStationOperators.reset();
-    }
-});
-
-test('learning sweep: unknown stations first, a budget within the licence (2026-12-26)', () => {
-    const known = new Map<string, unknown>([['9100B', {}], ['9100D', {}]]);
-    assert.deepStrictEqual(sweepOrder(['9100D', '9100A', '9100B', '9100C'], known, false), ['9100A', '9100C', '9100B', '9100D']);
-    assert.deepStrictEqual(sweepOrder(['9100D', '9100A', '9100B', '9100C'], known, true), ['9100A', '9100C']);
-    assert.strictEqual(sweepBudget(undefined), 2000);
-    assert.strictEqual(sweepBudget('9000'), 3000);
-    assert.strictEqual(sweepBudget('-5'), 2000);
-    assert.strictEqual(sweepBudget('1200'), 1200);
-});
-
-test('learning sweep: one station\'s server error skips it, a refused key or quota stops the sweep', () => {
-    const gone = "National Rail unavailable for '9100GLNRTHS': HTTP 500";
-    // GLT gets a 500 every time: both December sweeps stopped there.
-    assert.strictEqual(afterFailure(gone, false, 1), 'skip');
-    assert.strictEqual(afterFailure(gone, false, SERVER_ERRORS_IN_A_ROW - 1), 'skip');
-    // Several in a row looks like National Rail itself being down.
-    assert.strictEqual(afterFailure(gone, false, SERVER_ERRORS_IN_A_ROW), 'stop');
-    assert.strictEqual(afterFailure('National Rail unavailable: HTTP 401', false, 0), 'stop');
-    assert.strictEqual(afterFailure('National Rail unavailable: HTTP 403', false, 0), 'stop');
-    assert.strictEqual(afterFailure('National Rail unavailable: HTTP 429', false, 0), 'stop');
-    // The spike arrest is busy, not a refusal; timeouts and others skip.
-    assert.strictEqual(afterFailure('National Rail unavailable: HTTP 429', true, 0), 'skip');
-    assert.strictEqual(afterFailure('timeout after 10000 ms', false, 0), 'skip');
-    assert.strictEqual(afterFailure('HTTP 4290', false, 0), 'skip');
-    // About 6 saves a sweep of 2,611 stations, not 52 (each can rewrite a big station).
-    assert.ok(Math.ceil(2611 / SAVE_EVERY) <= 6);
-});
-
-test('twin pairing: the shared companies index only, the same on every worker (2026-12-26)', async () => {
-    const origStore = RailStationOperators.store, origNow = RailStationOperators.now;
-    const now = Date.UTC(2026, 11, 26, 12);
-    RailStationOperators.now = () => now;
-    RailStationOperators.store = {
-        read: async () => null, merge: async () => {},
-        all: async () => new Map([['9100PADTON', { GW: now - 86_400_000, XR: now - 90 * 86_400_000 }]]),
-    };
-    try {
-        await RailStationOperators.loadIndex();
-        assert.strictEqual(RailStationOperators.indexLoaded(), true);
-        assert.deepStrictEqual(RailStationOperators.indexed('9100PADTON'), ['GW', 'XR'], 'a company not seen for 90 days is still known: kept for good (owner, 2026-12-30)');
-        RailStationOperators.observe('9100PADTON', { trainServices: [{ operatorCode: 'HX' }] });
-        assert.deepStrictEqual(RailStationOperators.indexed('9100PADTON'), ['GW', 'XR'], 'what one worker has seen since is not in it');
-        assert.deepStrictEqual(RailStationOperators.indexed('9100NONE'), []);
-    } finally {
-        RailStationOperators.store = origStore; RailStationOperators.now = origNow;
+        RailStationReach.now = origNow;
+        RailDataReplica.reset();
     }
 });
 
@@ -351,6 +213,45 @@ test('rail index endpoint: public and cached, never takes a location', () => {
     StationController.getRailIndex({ query: {}, params: {}, headers: {} } as any, empty);
     assert.strictEqual(empty.statusCode, 503, 'not loaded yet is "retry", never an empty list');
     RailStationService.replaceAll(FIXTURE);
+});
+
+test('rail index: the pairs wait until a timetable apply has settled, keeping the last whole list (PR #214 review)', () => {
+    const { railTwinsSettled, RAIL_TWINS_SETTLE_MS } = require('../controllers/stationController');
+    const now = Date.UTC(2027, 4, 16, 9);
+    assert.strictEqual(railTwinsSettled(0, now), true, 'nothing changed since starting (the boot read was whole)');
+    assert.strictEqual(railTwinsSettled(now - 60_000, now), false, 'a minute after a record changed: an apply may still be writing');
+    assert.strictEqual(railTwinsSettled(now - RAIL_TWINS_SETTLE_MS, now), true);
+    assert.ok(RAIL_TWINS_SETTLE_MS > 10 * 60_000, 'longer than a worker that does not sync takes to reread SQLite');
+    RailDataReplica.reset();
+    assert.strictEqual(RailDataReplica.changedAt(), 0);
+});
+
+test("the replica's reread swaps only when a record differs, so memos and the settle clock stay put (PR #214 review)", () => {
+    const m = (entries: Array<[string, any]>) => new Map(entries);
+    assert.strictEqual(copyDiffers(m([['A', { lastUpdatedTime: 1 }]]), m([['A', { lastUpdatedTime: 1 }]])), false, 'the same copy');
+    assert.strictEqual(copyDiffers(m([['A', { lastUpdatedTime: 1 }]]), m([['A', { lastUpdatedTime: 2 }]])), true, 'restamped');
+    assert.strictEqual(copyDiffers(m([['A', { lastUpdatedTime: 1 }]]), m([['A', { lastUpdatedTime: 1 }], ['B', { lastUpdatedTime: 1 }]])), true, 'added');
+    assert.strictEqual(copyDiffers(m([['A', { lastUpdatedTime: 1 }], ['B', {}]]), m([['A', { lastUpdatedTime: 1 }], ['C', {}]])), true, 'one gone, one new');
+    assert.strictEqual(copyDiffers(m([['A', { lastUpdatedTime: 1 }]]), m([['A', { lastUpdatedTime: 1, deleted: true }]])), true, 'marked deleted');
+});
+
+test('internal rail-data: only a copy synced from Firestore is offered to the apply (PR #214 review)', () => {
+    const D: any = DataCacheService;
+    const was = { isReady: D.isReady, syncs: D.syncs, syncedOnce: D.syncedOnce };
+    try {
+        Object.assign(D, { isReady: true, syncs: true, syncedOnce: false });
+        assert.strictEqual(DataCacheService.railDataSynced(), false, 'the syncing worker after a failed sync (quota): ready, but its copy is old');
+        D.syncedOnce = true;
+        assert.strictEqual(DataCacheService.railDataSynced(), true);
+        assert.strictEqual(DataCacheService.railDataFollows(), false, 'answers from memory, not a reread');
+        Object.assign(D, { syncs: false, syncedOnce: false });
+        assert.strictEqual(DataCacheService.railDataSynced(), true, 'a worker that follows SQLite, once ready');
+        assert.strictEqual(DataCacheService.railDataFollows(), true, 'rereads SQLite before answering');
+        D.isReady = false;
+        assert.strictEqual(DataCacheService.railDataSynced(), false);
+    } finally {
+        Object.assign(D, was);
+    }
 });
 
 test('rail index: the TfL ids at a station ride as a sixth cell, only where there are some (2026-12-26)', () => {
@@ -651,42 +552,6 @@ test('interchange: the Tube station beside a rail station, by place and name (20
     assert.strictEqual(nameReach(['st', 'pancras'], ['kings', 'cross', 'st', 'pancras']), 320);
     assert.strictEqual(nameReach(['euston'], ['euston', 'square']), 220);
     assert.strictEqual(nameReach(['euston'], ['barbican']), 0);
-});
-
-test('operators index: a search reads every station from memory, old companies kept for good (2026-12-30)', async () => {
-    const origStore = RailStationOperators.store;
-    const origNow = RailStationOperators.now;
-    const now = Date.UTC(2026, 11, 25, 12, 0);
-    const day = 86_400_000;
-    let reads = 0;
-    RailStationOperators.store = {
-        async read() { reads++; return null; },
-        async merge() {},
-        async all() {
-            return new Map<string, Record<string, number>>([
-                ['9100PADTON', { XR: now - day, GW: now - 2 * day, HX: now - 3 * day, OLD: now - 40 * day }],
-                ['9100KNGX', { GN: now - day }],
-            ]);
-        },
-    };
-    RailStationOperators.now = () => now;
-    RailStationOperators.reset();
-    try {
-        assert.deepStrictEqual(RailStationOperators.cached('9100PADTON'), [], 'nothing before the index is read');
-        assert.strictEqual(await RailStationOperators.loadIndex(), 2);
-        assert.deepStrictEqual(RailStationOperators.cached('9100PADTON'), ['GW', 'HX', 'OLD', 'XR'], 'sorted; 40 days old is kept (owner, 2026-12-30)');
-        assert.strictEqual(RailStationOperators.keptSince(now), -Infinity, 'nothing expires');
-        assert.deepStrictEqual(RailStationOperators.indexed('9100PADTON'), ['GW', 'HX', 'OLD', 'XR'], 'the shared index keeps it too');
-        assert.deepStrictEqual(RailStationOperators.cached('9100NOPE'), []);
-        assert.strictEqual(reads, 0, 'no read a station');
-        RailStationOperators.store = { async read() { return null; }, async merge() {}, async all() { throw new Error('quota'); } };
-        await assert.rejects(RailStationOperators.loadIndex());
-        assert.deepStrictEqual(RailStationOperators.cached('9100KNGX'), ['GN'], 'a failed read keeps the index it had');
-    } finally {
-        RailStationOperators.store = origStore;
-        RailStationOperators.now = origNow;
-        RailStationOperators.reset();
-    }
 });
 
 test('selection: an unfilled {token} is not a query; falls to nearby when there is a location', () => {
@@ -1303,497 +1168,6 @@ test('nearby: radius and limit come from env, bad values fall back', () => {
     assert.strictEqual(formatDistance(6.24 * 1609.34), '6.2 mi');
 });
 
-test('companies: read off a stored board, each once, junk ignored', () => {
-    const payload = { lines: { 'national-rail': { dirs: {
-        all: { preds: [{ operatorCode: 'gn' }, { operatorCode: 'GR' }, { operatorCode: 'GN' }, { operatorCode: '' }, {}, { operatorCode: 'not a code' }] },
-        north: { preds: [{ operatorCode: 'HT' }] },
-    } } } };
-    assert.deepStrictEqual(operatorCodesIn(payload).sort(), ['GN', 'GR', 'HT']);
-    assert.deepStrictEqual(operatorCodesIn(null), []);
-    assert.deepStrictEqual(operatorCodesIn({ lines: 'x' }), []);
-});
-
-test('companies: around the board, two hours before and two to four after, the busy moment asked again', async () => {
-    process.env.NATIONALRAIL_LIVE_API_KEY = 'test-key';
-    try {
-        const urls: string[] = [];
-        const spike = { fault: { faultstring: 'Spike arrest violation', detail: { errorcode: 'policies.ratelimit.SpikeArrestViolation' } } };
-        let calls = 0;
-        const out = await RailBoardService.operatorsAround('kgx', async url => {
-            urls.push(url);
-            calls++;
-            if (calls === 1) return { status: 429, data: spike };
-            if (url.includes('timeOffset=-120')) return { status: 200, data: { trainServices: [{ operatorCode: 'GR' }, { operatorCode: 'GN' }] } };
-            return { status: 200, data: { trainServices: [{ operatorCode: 'HT' }], busServices: [{ operatorCode: 'GC' }] } };
-        }, async () => {});
-        assert.deepStrictEqual(out, { codes: ['GC', 'GN', 'GR', 'HT'], answered: 2 });
-        assert.ok(urls[0].includes('/GetDepartureBoard/KGX?numRows=150&timeOffset=-120&timeWindow=120'), urls[0]);
-        assert.ok(urls[urls.length - 1].includes('timeOffset=119&timeWindow=120'), urls[urls.length - 1]);
-        assert.strictEqual(urls.length, 3, 'the refused one asked again, once');
-
-        const half = await RailBoardService.operatorsAround('KGX', async url =>
-            url.includes('timeOffset=-120') ? { status: 503, data: '' } : { status: 200, data: { trainServices: [{ operatorCode: 'LD' }] } });
-        assert.deepStrictEqual(half, { codes: ['LD'], answered: 1 });
-        const none = await RailBoardService.operatorsAround('KGX', async () => { throw new Error('ETIMEDOUT'); });
-        assert.deepStrictEqual(none, { codes: [], answered: 0 });
-        delete process.env.NATIONALRAIL_LIVE_API_KEY;
-        assert.deepStrictEqual(await RailBoardService.operatorsAround('KGX', async () => { throw new Error('asked without a key'); }), { codes: [], answered: 0 });
-    } finally {
-        delete process.env.NATIONALRAIL_LIVE_API_KEY;
-    }
-});
-
-test('companies: what a station is known for, a look once a day, old ones kept for good', async () => {
-    const DAY = 86_400_000;
-    let now = 1_800_000_000_000;
-    const saved: Record<string, { ops: Record<string, number>; probedAt: number }> = {
-        '9100KNGX': { ops: { GR: now - 3 * DAY, XX: now - 40 * DAY }, probedAt: 0 },
-    };
-    const writes: Array<{ id: string; ops: Record<string, number>; probedAt?: number }> = [];
-    const origAround = RailBoardService.operatorsAround;
-    const origStore = RailStationOperators.store;
-    const origNow = RailStationOperators.now;
-    let looks = 0;
-    let answer = { codes: ['GN', 'HT'], answered: 2 };
-    (RailBoardService as any).operatorsAround = async () => { looks++; return answer; };
-    RailStationOperators.store = {
-        async read(id) { return saved[id] ? { ops: { ...saved[id].ops }, probedAt: saved[id].probedAt } : null; },
-        async merge(id, ops, probedAt) {
-            writes.push({ id, ops: { ...ops }, probedAt });
-            saved[id] = { ops: { ...(saved[id]?.ops ?? {}), ...ops }, probedAt: probedAt ?? saved[id]?.probedAt ?? 0 };
-        },
-    };
-    RailStationOperators.now = () => now;
-    RailStationOperators.reset();
-    try {
-        // Kept for good (owner, 2026-12-30): the 40-day-old one stays; a first look adds the rest.
-        assert.deepStrictEqual(await RailStationOperators.list('9100KNGX', 'KGX'), ['GN', 'GR', 'HT', 'XX']);
-        assert.strictEqual(looks, 1);
-        assert.strictEqual(saved['9100KNGX'].probedAt, now, 'the look is remembered');
-        assert.ok(saved['9100KNGX'].ops.GN && saved['9100KNGX'].ops.HT, 'and what it found');
-
-        // A board stored later adds its company; the next list has it.
-        RailStationOperators.observe('9100KNGX', { lines: { 'national-rail': { dirs: { all: { preds: [{ operatorCode: 'LD' }] } } } } });
-        assert.deepStrictEqual(await RailStationOperators.list('9100KNGX', 'KGX'), ['GN', 'GR', 'HT', 'LD', 'XX']);
-        await RailStationOperators.flush();
-        assert.ok(saved['9100KNGX'].ops.LD, 'written in the next batch');
-        assert.strictEqual(looks, 1, 'no second look today');
-
-        // A TfL board is not a rail station's.
-        RailStationOperators.observe('940GZZLUKSX', { lines: { x: { dirs: { a: { preds: [{ operatorCode: 'ZZ' }] } } } } });
-        await RailStationOperators.flush();
-        assert.ok(!saved['940GZZLUKSX']);
-
-        // A day on, another look; one that could not ask is tried again soon, not in a day.
-        now += DAY + 60_000;
-        RailStationOperators.reset();
-        answer = { codes: [], answered: 0 };
-        await RailStationOperators.list('9100KNGX', 'KGX');
-        assert.strictEqual(looks, 2);
-        await RailStationOperators.list('9100KNGX', 'KGX');
-        assert.strictEqual(looks, 2, 'not again straight away');
-        now += 31 * 60_000;
-        await RailStationOperators.list('9100KNGX', 'KGX');
-        assert.strictEqual(looks, 3, 'tried again after half an hour');
-
-        // Nothing known, nothing found: an empty list, never a throw.
-        assert.deepStrictEqual(await RailStationOperators.list('9100ZZZZ', 'ZZZ'), []);
-        RailStationOperators.store = { async read() { throw new Error('firestore down'); }, async merge() { throw new Error('firestore down'); } };
-        RailStationOperators.reset();
-        answer = { codes: ['GN'], answered: 1 };
-        assert.deepStrictEqual(await RailStationOperators.list('9100KNGX', 'KGX'), ['GN'], 'a store that fails still answers');
-    } finally {
-        (RailBoardService as any).operatorsAround = origAround;
-        RailStationOperators.store = origStore;
-        RailStationOperators.now = origNow;
-        RailStationOperators.reset();
-    }
-});
-
-test('companies: one seen while the look is being saved is saved in the next batch', async () => {
-    const saved: Record<string, Record<string, number>> = {};
-    const origAround = RailBoardService.operatorsAround;
-    const origStore = RailStationOperators.store;
-    (RailBoardService as any).operatorsAround = async () => ({ codes: ['GN'], answered: 2 });
-    let firstWrite = true;
-    RailStationOperators.store = {
-        async read() { return null; },
-        async merge(id, ops) {
-            if (firstWrite) {
-                firstWrite = false;
-                // A board arrives mid-write with a company the look did not see.
-                RailStationOperators.observe('9100KNGX', { lines: { 'national-rail': { dirs: { all: { preds: [{ operatorCode: 'GR' }] } } } } });
-            }
-            saved[id] = { ...(saved[id] ?? {}), ...ops };
-        },
-    };
-    RailStationOperators.reset();
-    try {
-        assert.deepStrictEqual(await RailStationOperators.list('9100KNGX', 'KGX'), ['GN', 'GR']);
-        assert.ok(saved['9100KNGX'].GN && !saved['9100KNGX'].GR, 'the look wrote what it had');
-        await RailStationOperators.flush();
-        assert.ok(saved['9100KNGX'].GR, 'and the one seen during it is written next');
-    } finally {
-        (RailBoardService as any).operatorsAround = origAround;
-        RailStationOperators.store = origStore;
-        RailStationOperators.reset();
-    }
-});
-
-test('companies: a restart does not rewrite what the index already has, and a failed write is tried again (PR #208 review)', async () => {
-    const writes: Array<[string, Record<string, number>]> = [];
-    let fail = true;
-    const origStore = RailStationOperators.store;
-    RailStationOperators.store = {
-        async read() { return null; },
-        async merge(id, ops) { if (fail) throw new Error('unavailable'); writes.push([id, { ...ops }]); },
-    };
-    RailStationOperators.reset();
-    const board = (code: string) => ({ lines: { 'national-rail': { dirs: { all: { preds: [{ operatorCode: code }] } } } } });
-    try {
-        // As after a restart: the index has Thameslink at King's Cross from yesterday, nothing else known.
-        (RailStationOperators as any).index.set('9100KNGX', { TL: Date.now() - 86_400_000 });
-        RailStationOperators.observe('9100KNGX', board('TL'));
-        assert.strictEqual((RailStationOperators as any).pending.size, 0, 'already in the index: nothing to write');
-        // A new company, and the write fails.
-        RailStationOperators.observe('9100KNGX', board('GN'));
-        await RailStationOperators.flush();
-        assert.strictEqual(writes.length, 0);
-        // The next board brings it back, and this time it is saved.
-        fail = false;
-        RailStationOperators.observe('9100KNGX', board('GN'));
-        await RailStationOperators.flush();
-        assert.strictEqual(writes.length, 1, 'a failed write is not counted as known');
-        assert.ok(writes[0][1].GN);
-    } finally {
-        RailStationOperators.store = origStore;
-        RailStationOperators.reset();
-    }
-});
-
-test('companies: a train teaches its company to every station it calls at', () => {
-    const payload = { lines: { 'national-rail': { dirs: { all: { preds: [
-        { operatorCode: 'TL', stops: [{ name: 'Luton', id: '9100LUTON', st: '20:30' }, { name: 'Bedford', id: '9100BEDFDM', st: '20:50' }] },
-        { operatorCode: 'EM', stops: [{ name: 'Leicester', id: '9100LESTER', st: '21:10', cancelled: true }, { name: 'Somewhere', st: '21:20' }] },
-        { operatorCode: 'TL', stops: [{ name: 'Luton', id: '9100LUTON', st: '20:45' }] },
-    ] } } } } };
-    const by = operatorsByStation('9100STPADOM', payload);
-    assert.deepStrictEqual(by.get('9100STPADOM')!.sort(), ['EM', 'TL']);
-    assert.deepStrictEqual(by.get('9100LUTON'), ['TL']);
-    assert.deepStrictEqual(by.get('9100BEDFDM'), ['TL']);
-    assert.deepStrictEqual(by.get('9100LESTER'), ['EM'], 'a stop cancelled today is still served');
-    assert.strictEqual(by.size, 4, 'a stop with no id adds nothing');
-});
-
-test('reach: each stop reaches every later one, member ids are one station', () => {
-    const payload = { lines: { 'national-rail': { dirs: { all: { preds: [
-        { serviceId: 'a', stops: [{ name: 'Clapham', id: '9100CLPHMJN', st: '10:05' }, { name: 'Woking', id: '9100WOKING', st: '10:30' }] },
-        { serviceId: 'b', stops: [{ name: 'Nowhere', st: '10:40' }] },
-    ] } } } } };
-    const pairs = reachPairs('9100WATRLMN', payload);
-    assert.deepStrictEqual([...pairs.get('9100WATRLMN')!].sort(), ['9100CLPHMJN', '9100WOKING']);
-    assert.deepStrictEqual([...pairs.get('9100CLPHMJN')!], ['9100WOKING']);
-    assert.strictEqual(pairs.size, 2, 'a train with no known stop teaches nothing');
-});
-
-test('reach: a "no" is trusted only once most of every day of the week has been seen', () => {
-    // Thursday 24 December 2026, 23:30 in London (GMT) is Thursday block 11.
-    assert.strictEqual(londonSlot(Date.UTC(2026, 11, 24, 23, 30)), '4-11');
-    // Summer time: 1 July 2026 00:30 UTC is 01:30 in London, Wednesday block 0.
-    assert.strictEqual(londonSlot(Date.UTC(2026, 6, 1, 0, 30)), '3-00');
-    assert.strictEqual(SERVICE_SLOTS.length, 70);
-    const all = Object.fromEntries(SERVICE_SLOTS.map(slot => [slot, 1000]));
-    assert.strictEqual(coverageOf(all, 0), 1);
-    const noSunday = Object.fromEntries(SERVICE_SLOTS.filter(slot => !slot.startsWith('0-')).map(slot => [slot, 1000]));
-    assert.ok(coverageOf(noSunday, 0) < 0.9, 'a week without its Sunday is not enough');
-    assert.strictEqual(coverageOf(all, 2000), 0, 'too long ago counts for nothing');
-});
-
-test('reach: learned from boards, ranked by trains seen, each train counted once a day', async () => {
-    RailStationService.replaceAll(FIXTURE);
-    const saved: Record<string, { to: Record<string, number>; n: Record<string, number>; slots: Record<string, number> }> = {};
-    const origStore = RailStationReach.store;
-    const origNow = RailStationReach.now;
-    const origEnv = process.env.RAIL_REACH_CONFIDENT_SHARE;
-    delete process.env.RAIL_REACH_CONFIDENT_SHARE;
-    RailStationReach.store = {
-        async read() { return null; },
-        async merge(id, to, slots, counts) {
-            const d = saved[id] ?? { to: {}, n: {}, slots: {} };
-            Object.assign(d.to, to);
-            for (const [k, v] of Object.entries(counts)) d.n[k] = (d.n[k] ?? 0) + v;
-            Object.assign(d.slots, slots);
-            saved[id] = d;
-        },
-    };
-    RailStationReach.now = () => Date.UTC(2026, 11, 24, 12, 0);
-    RailStationReach.reset();
-    const board = { lines: { 'national-rail': { dirs: { all: { preds: [
-        { serviceId: 'w1', stops: [{ name: 'Woking', id: '9100WOKING', st: '12:30' }] },
-        { serviceId: 'w2', stops: [{ name: 'Woking', id: '9100WOKING', st: '12:45' }] },
-        { serviceId: 'f1', stops: [{ name: 'Watford Junction', id: '9100WATFJDC', st: '13:00' }] },
-    ] } } } } };
-    try {
-        RailStationReach.observe('9100WATRLMN', board);
-        RailStationReach.observe('9100WATRLMN', board); // the same board a minute later
-        const reach = await RailStationReach.get('9100WATRLMN');
-        assert.deepStrictEqual(reach.to, ['9100WATFDJ', '9100WOKING'], 'a member id is its station');
-        assert.deepStrictEqual(reach.top.map(t => t.id), ['9100WOKING', '9100WATFDJ'], 'most trains first');
-        assert.deepStrictEqual(reach.top.map(t => t.weight), [1, 0.5], 'next to the busiest');
-        assert.deepStrictEqual(reach.weights, { '9100WOKING': 1, '9100WATFDJ': 0.5 });
-        assert.strictEqual(reach.confident, false, 'one look is not enough to say no');
-        assert.strictEqual(reach.coverage, 0.01);
-        await RailStationReach.flush();
-        assert.deepStrictEqual(saved['9100WATRLMN'].n, { '9100WOKING': 2, '9100WATFDJ': 1 }, 'each train once');
-        assert.deepStrictEqual(Object.keys(saved['9100WATRLMN'].slots), ['4-06'], 'Thursday 12:00 to 14:00');
-        process.env.RAIL_REACH_CONFIDENT_SHARE = '0';
-        assert.strictEqual((await RailStationReach.get('9100WATRLMN')).confident, true);
-        assert.deepStrictEqual((await RailStationReach.get('9100KNGX')).to, [], 'nothing known, nothing claimed');
-    } finally {
-        RailStationReach.store = origStore;
-        RailStationReach.now = origNow;
-        if (origEnv === undefined) delete process.env.RAIL_REACH_CONFIDENT_SHARE; else process.env.RAIL_REACH_CONFIDENT_SHARE = origEnv;
-        RailStationReach.reset();
-    }
-});
-
-test('reach: counts alone wait a day; a station that learned something is written within the hour (2026-12-27)', async () => {
-    RailStationService.replaceAll(FIXTURE);
-    const writes: string[] = [];
-    const origStore = RailStationReach.store;
-    const origNow = RailStationReach.now;
-    let now = Date.UTC(2026, 11, 24, 12, 0);
-    RailStationReach.store = { async read() { return null; }, async merge(id) { writes.push(id); } };
-    RailStationReach.now = () => now;
-    RailStationReach.reset();
-    const board = (id: string) => ({ lines: { 'national-rail': { dirs: { all: { preds: [
-        { serviceId: id, stops: [{ name: 'Woking', id: '9100WOKING', st: '12:30' }] },
-    ] } } } } });
-    try {
-        RailStationReach.observe('9100WATRLMN', board('a'));
-        await RailStationReach.flush();
-        assert.deepStrictEqual(writes, ['9100WATRLMN'], 'new pair and slot: written');
-        writes.length = 0;
-        // An hour on: a new train, the same pair and slot, so only a count.
-        now += 3_600_000;
-        RailStationReach.observe('9100WATRLMN', board('b'));
-        await RailStationReach.flush();
-        assert.deepStrictEqual(writes, [], 'a count alone waits');
-        now += RailStationReach.COUNTS_EVERY_MS;
-        await RailStationReach.flush();
-        assert.deepStrictEqual(writes, ['9100WATRLMN'], 'and is written with the daily write');
-        writes.length = 0;
-        now += 3_600_000;
-        RailStationReach.observe('9100WATRLMN', board('c'));
-        await RailStationReach.flush(true);
-        assert.deepStrictEqual(writes, ['9100WATRLMN'], 'shutdown writes the waiting counts');
-    } finally {
-        RailStationReach.store = origStore;
-        RailStationReach.now = origNow;
-        RailStationReach.reset();
-    }
-});
-
-test('reach: a restart keeps what was waiting and when it was due, and never adds it twice (2026-12-27)', async () => {
-    RailStationService.replaceAll(FIXTURE);
-    const writes: Array<{ id: string; n: Record<string, number> }> = [];
-    const origStore = RailStationReach.store;
-    const origNow = RailStationReach.now;
-    const origKeep = RailStationReach.keep;
-    let now = Date.UTC(2026, 11, 24, 12, 0);
-    let kept: any = null;
-    RailStationReach.store = { async read() { return null; }, async merge(id, _to, _slots, n) { writes.push({ id, n: { ...(n ?? {}) } }); } };
-    RailStationReach.now = () => now;
-    RailStationReach.keep = {
-        async load() { return kept ? JSON.parse(JSON.stringify(kept)) : null; },
-        async save(saved) { kept = JSON.parse(JSON.stringify(saved)); },
-        async clear() { kept = null; },
-    };
-    RailStationReach.reset();
-    const board = (id: string) => ({ lines: { 'national-rail': { dirs: { all: { preds: [
-        { serviceId: id, stops: [{ name: 'Woking', id: '9100WOKING', st: '12:30' }] },
-    ] } } } } });
-    try {
-        RailStationReach.observe('9100WATRLMN', board('a'));
-        await RailStationReach.flush();
-        writes.length = 0;
-        // Counts wait for the day; then the server restarts twice before it comes.
-        now += 3_600_000;
-        RailStationReach.observe('9100WATRLMN', board('b'));
-        await RailStationReach.flush();
-        assert.strictEqual(writes.length, 0, 'a count alone waits');
-        await RailStationReach.keepWaiting();
-        assert.ok(kept?.pending?.['9100WATRLMN'], 'kept on shutdown');
-        RailStationReach.reset();
-        await RailStationReach.pickUp();
-        assert.ok(kept === null, 'the kept copy is deleted once picked up');
-        await RailStationReach.pickUp();
-        // The same train seen again after the restart is not counted again today.
-        RailStationReach.observe('9100WATRLMN', board('b'));
-        await RailStationReach.keepWaiting();
-        RailStationReach.reset();
-        await RailStationReach.pickUp();
-        // Not yet a day since the first write: still waiting, the restarts did not put it off.
-        now += RailStationReach.COUNTS_EVERY_MS - 3_600_000 - 1;
-        await RailStationReach.flush();
-        assert.strictEqual(writes.length, 0, 'still waiting just before the day is up');
-        now += 2;
-        await RailStationReach.flush();
-        assert.deepStrictEqual(writes.map(w => w.id), ['9100WATRLMN'], 'written when the first day is up');
-        assert.deepStrictEqual(Object.values(writes[0].n), [1], 'one train, counted once over both restarts');
-        // Nothing waiting, but what was written is still kept, so the next start knows it.
-        await RailStationReach.keepWaiting();
-        assert.deepStrictEqual(Object.keys(kept?.pending ?? {}), []);
-        assert.ok(kept?.written?.['9100WATRLMN'], 'what was written is kept');
-    } finally {
-        RailStationReach.store = origStore;
-        RailStationReach.now = origNow;
-        RailStationReach.keep = origKeep;
-        RailStationReach.reset();
-    }
-});
-
-test('reach: a board with no train at all vouches for no slot (Christmas Day is not a quiet hour)', async () => {
-    RailStationService.replaceAll(FIXTURE);
-    const saved: Record<string, { slots: Record<string, number> }> = {};
-    const origStore = RailStationReach.store;
-    const origNow = RailStationReach.now;
-    RailStationReach.store = {
-        async read() { return null; },
-        async merge(id, _to, slots) { saved[id] = { slots: { ...(saved[id]?.slots ?? {}), ...slots } }; },
-    };
-    RailStationReach.now = () => Date.UTC(2026, 11, 25, 12, 0);
-    RailStationReach.reset();
-    try {
-        const empty = { coversUntil: new Date(Date.UTC(2026, 11, 25, 16, 0)).toISOString(), lines: { 'national-rail': { dirs: { all: { preds: [] } } } } };
-        RailStationReach.observe('9100WATRLMN', empty);
-        RailStationReach.observe('9100WATRLMN', { lines: {} });
-        await RailStationReach.flush();
-        assert.ok(!('9100WATRLMN' in saved), 'nothing vouched, nothing written');
-        assert.strictEqual((await RailStationReach.get('9100WATRLMN')).coverage, 0);
-        // One train, even a cancelled one with no stops, and the hours it covers count.
-        const one = { coversUntil: empty.coversUntil, lines: { 'national-rail': { dirs: { all: { preds: [{ serviceId: 'c1', status: 'cancelled', stops: [] }] } } } } };
-        RailStationReach.observe('9100WATRLMN', one);
-        await RailStationReach.flush();
-        const written = saved['9100WATRLMN'] as { slots: Record<string, number> } | undefined;
-        assert.deepStrictEqual(Object.keys(written?.slots ?? {}).sort(), ['5-06', '5-07', '5-08'], 'Friday 12:00 to 18:00');
-    } finally {
-        RailStationReach.store = origStore;
-        RailStationReach.now = origNow;
-        RailStationReach.reset();
-    }
-});
-
-test('learning round: every station in turn within the budget, watched ones skipped, carries on after a restart', async () => {
-    RailStationService.replaceAll(FIXTURE);
-    const env = { ...process.env };
-    process.env.FLAG_NATIONAL_RAIL_LEARN = 'true';
-    process.env.FLAG_NATIONAL_RAIL_ENABLED = 'true';
-    process.env.NATIONALRAIL_LIVE_API_KEY = 'test-key';
-    process.env.RAIL_LEARN_CALLS_PER_HOUR = '180'; // 3 a minute
-    const origFetch = RailLearnRound.fetch;
-    const origStore = RailLearnRound.store;
-    const origReachStore = RailStationReach.store;
-    const origOpsStore = RailStationOperators.store;
-    let place: string | null = null;
-    const asked: string[] = [];
-    RailLearnRound.store = { async read() { return place; }, async write(c) { place = c; } };
-    RailStationReach.store = { async read() { return null; }, async merge() {} };
-    RailStationOperators.store = { async read() { return null; }, async merge() {} };
-    RailLearnRound.fetch = async (id, _crs, onCall) => {
-        onCall();
-        asked.push(id);
-        return { lines: { 'national-rail': { dirs: { all: { preds: [{ operatorCode: 'SW', serviceId: id, stops: [{ name: 'Woking', id: '9100WOKING', st: '12:00' }] }] } } } } };
-    };
-    PredictionCache.set('9100KNGX', { id: '9100KNGX', lines: {} } as any, 'syncer');
-    RailLearnRound.reset();
-    RailStationReach.reset();
-    try {
-        const first = await RailLearnRound.tick();
-        assert.strictEqual(first.calls, 3, 'three calls a minute');
-        assert.deepStrictEqual(asked, ['9100BONDST', '9100NOCOORD', '9100PADTON'], 'in id order, King\'s Cross skipped');
-        RailLearnRound.reset(); // a restart: the place is read back
-        await RailLearnRound.tick();
-        assert.deepStrictEqual(asked.slice(3), ['9100STPX', '9100WATFDJ', '9100WATRLMN'], 'on from where it was');
-        assert.ok((await RailStationReach.get('9100PADTON')).to.includes('9100WOKING'), 'what it saw is learned');
-        // The spike arrest refused twice is the gateway's busy moment for
-        // everyone: the station is skipped and the round goes on. Any other
-        // refusal pauses it (code review, 2026-12-25).
-        RailLearnRound.reset();
-        RailLearnRound.fetch = async (id, _crs, onCall) => { onCall(); throw new RailUnavailableError(id, 'HTTP 429', true); };
-        assert.strictEqual((await RailLearnRound.tick()).calls, 3, 'busy: every station this minute still asked');
-        RailLearnRound.reset();
-        const before = place as string | null; // where the round starts: read back from the store
-        let refusedAt = '';
-        RailLearnRound.fetch = async (id, _crs, onCall) => { onCall(); refusedAt = id; throw new RailUnavailableError(id, 'HTTP 429'); };
-        assert.strictEqual((await RailLearnRound.tick()).calls, 1, 'refused: paused after the first');
-        // The refused station is asked first after the pause, not skipped (PR #208 review).
-        assert.strictEqual((RailLearnRound as any).cursor, before, 'the place stays before the refused station');
-        const ids = RailStationService.all().filter(x => !x.deleted && x.crs).map(x => x.id).sort();
-        const next = before ? ids.find(id => id > before) : ids[0];
-        assert.strictEqual(next, refusedAt);
-        process.env.FLAG_NATIONAL_RAIL_LEARN = 'false';
-        RailLearnRound.reset();
-        assert.strictEqual((await RailLearnRound.tick()).calls, 0, 'off: nothing asked');
-    } finally {
-        for (const k of ['FLAG_NATIONAL_RAIL_LEARN', 'FLAG_NATIONAL_RAIL_ENABLED', 'NATIONALRAIL_LIVE_API_KEY', 'RAIL_LEARN_CALLS_PER_HOUR']) {
-            if (env[k] === undefined) delete process.env[k]; else process.env[k] = env[k];
-        }
-        RailLearnRound.fetch = origFetch;
-        RailLearnRound.store = origStore;
-        RailStationReach.store = origReachStore;
-        RailStationOperators.store = origOpsStore;
-        RailLearnRound.reset();
-        RailStationReach.reset();
-        RailStationOperators.reset();
-    }
-});
-
-test('learning round: a station that always gets a 500 is skipped, five server errors in a row pause (PR #211 review)', async () => {
-    RailStationService.replaceAll(FIXTURE);
-    const env = { ...process.env };
-    process.env.FLAG_NATIONAL_RAIL_LEARN = 'true';
-    process.env.FLAG_NATIONAL_RAIL_ENABLED = 'true';
-    process.env.NATIONALRAIL_LIVE_API_KEY = 'test-key';
-    process.env.RAIL_LEARN_CALLS_PER_HOUR = '600'; // 10 a minute
-    const origFetch = RailLearnRound.fetch, origStore = RailLearnRound.store;
-    const origReachStore = RailStationReach.store, origOpsStore = RailStationOperators.store;
-    RailLearnRound.store = { async read() { return null; }, async write() {} };
-    RailStationReach.store = { async read() { return null; }, async merge() {} };
-    RailStationOperators.store = { async read() { return null; }, async merge() {} };
-    const ids = RailStationService.all().filter(x => !x.deleted && x.crs).map(x => x.id).sort()
-        .filter(id => !PredictionCache.peekFresh(id, RailBoardService.MAX_AGE_MS));
-    const broken = ids[0];
-    const asked: string[] = [];
-    RailLearnRound.fetch = async (id, _crs, onCall) => {
-        onCall();
-        asked.push(id);
-        if (id === broken) throw new RailUnavailableError(id, 'HTTP 500');
-        return { lines: { 'national-rail': { dirs: { all: { preds: [] } } } } };
-    };
-    RailLearnRound.reset();
-    try {
-        const first = await RailLearnRound.tick();
-        assert.strictEqual(asked[0], broken);
-        assert.ok(first.looked.length >= 2 && !first.looked.includes(broken), 'skipped, and the round went on');
-        assert.notStrictEqual((RailLearnRound as any).cursor, broken, 'not stuck before it');
-        // National Rail itself down: every station a 500.
-        RailLearnRound.reset();
-        asked.length = 0;
-        RailLearnRound.fetch = async (id, _crs, onCall) => { onCall(); asked.push(id); throw new RailUnavailableError(id, 'HTTP 503'); };
-        const down = await RailLearnRound.tick();
-        assert.strictEqual(down.calls, 5, 'paused at the fifth in a row');
-        assert.strictEqual((await RailLearnRound.tick()).calls, 0, 'and stays paused');
-    } finally {
-        for (const k of ['FLAG_NATIONAL_RAIL_LEARN', 'FLAG_NATIONAL_RAIL_ENABLED', 'NATIONALRAIL_LIVE_API_KEY', 'RAIL_LEARN_CALLS_PER_HOUR']) {
-            if (env[k] === undefined) delete process.env[k]; else process.env[k] = env[k];
-        }
-        RailLearnRound.fetch = origFetch; RailLearnRound.store = origStore;
-        RailStationReach.store = origReachStore; RailStationOperators.store = origOpsStore;
-        RailLearnRound.reset(); RailStationReach.reset(); RailStationOperators.reset();
-    }
-});
-
 test('suggestions: big stations to change at first, frequency still counts, distance from the origin', () => {
     RailStationService.replaceAll(FIXTURE);
     const origin = RailStationService.get('9100PADTON')!;
@@ -1850,171 +1224,23 @@ test('search from a station: distances from there, nearer first among equal matc
     assert.strictEqual(mine[0].id, '9100KNGX');
 });
 
-test('learned reach is kept for good: a destination and slots seen 400 days ago are still there (owner, 2026-12-30)', async () => {
-    const origStore = RailStationReach.store;
-    const origNow = RailStationReach.now;
-    const now = Date.UTC(2026, 11, 30, 12, 0);
-    const longAgo = now - 400 * 86_400_000;
-    RailStationReach.store = {
-        async read() {
-            return { to: { '9100WOKING': longAgo }, n: { '9100WOKING': 3 }, slots: Object.fromEntries(SERVICE_SLOTS.map(k => [k, longAgo])) } as any;
-        },
-        async merge() { /* not used */ },
-    };
-    RailStationReach.now = () => now;
-    RailStationReach.reset();
+test('a station the timetable changes or drops is answered from the new record at once, no restart (2026-12-31)', () => {
+    RailDataReplica.reset();
     try {
-        assert.strictEqual(RailStationReach.keptSince(now), -Infinity, 'nothing expires');
-        const reach = await RailStationReach.get('9100WATRLMN');
-        assert.deepStrictEqual(reach.to, ['9100WOKING'], 'still a destination');
-        // The slots are kept, but "no direct trains" is not trusted on slots
-        // older than CONFIDENT_DAYS: the app hints instead of blocking a train
-        // that started after learning stopped (PR #211 review).
-        assert.strictEqual(reach.coverage, 0, 'old slots give no trust');
-        assert.strictEqual(reach.confident, false);
-        assert.strictEqual(coverageOf({ '0-02': longAgo }, RailStationReach.keptSince(now)) > 0, true, 'the slot itself is still there');
+        const ops = RailDataReplica.docs.railStationOperators, reach = RailDataReplica.docs.railStationReach;
+        ops.set('9100PADTON', { ops: { GW: 1, XR: 1 } });
+        reach.set('9100PADTON', { to: { '9100WOKING': 1, '9100WATFDJ': 1 }, n: {} });
+        assert.deepStrictEqual(RailStationOperators.of('9100PADTON'), ['GW', 'XR']);
+        ops.set('9100PADTON', { ops: { GW: 2 } });
+        reach.set('9100PADTON', { to: { '9100WOKING': 2 }, n: {} });
+        assert.deepStrictEqual(RailStationOperators.of('9100PADTON'), ['GW']);
+        assert.deepStrictEqual(RailStationReach.get('9100PADTON').to, ['9100WOKING']);
+        ops.delete('9100PADTON');
+        reach.delete('9100PADTON');
+        assert.deepStrictEqual(RailStationOperators.of('9100PADTON'), []);
+        assert.deepStrictEqual(RailStationReach.get('9100PADTON').to, []);
     } finally {
-        RailStationReach.store = origStore;
-        RailStationReach.now = origNow;
-        RailStationReach.reset();
-    }
-});
-
-test('confident: slots seen within CONFIDENT_DAYS trust "no direct trains", older ones do not (PR #211 review)', async () => {
-    const origStore = RailStationReach.store, origNow = RailStationReach.now;
-    const origEnv = process.env.RAIL_REACH_CONFIDENT_SHARE;
-    delete process.env.RAIL_REACH_CONFIDENT_SHARE;
-    const day = 86_400_000;
-    let now = Date.UTC(2026, 11, 30, 12, 0);
-    const seenAt = now - 10 * day;
-    RailStationReach.store = {
-        async read() { return { to: { '9100WOKING': seenAt }, n: {}, slots: Object.fromEntries(SERVICE_SLOTS.map(k => [k, seenAt])) } as any; },
-        async merge() { /* not used */ },
-    };
-    RailStationReach.now = () => now;
-    RailStationReach.reset();
-    try {
-        assert.strictEqual((await RailStationReach.get('9100WATRLMN')).confident, true, 'every slot seen 10 days ago');
-        now = seenAt + (RailStationReach.CONFIDENT_DAYS + 1) * day;
-        RailStationReach.reset();
-        const later = await RailStationReach.get('9100WATRLMN');
-        assert.strictEqual(later.confident, false, 'a month and more later: back to hinting');
-        assert.deepStrictEqual(later.to, ['9100WOKING'], 'the destination itself is kept');
-    } finally {
-        RailStationReach.store = origStore; RailStationReach.now = origNow;
-        if (origEnv === undefined) delete process.env.RAIL_REACH_CONFIDENT_SHARE; else process.env.RAIL_REACH_CONFIDENT_SHARE = origEnv;
-        RailStationReach.reset();
-    }
-});
-
-test('removed by hand or by a copy: a re-read replaces what the server holds, no restart (PR #211 review)', async () => {
-    const day = 86_400_000;
-    const now = Date.UTC(2026, 11, 30, 12, 0);
-    let t = now;
-    // Destinations.
-    const origReach = RailStationReach.store, origReachNow = RailStationReach.now;
-    let reachDoc: any = { to: { '9100WOKING': now - day, '9100WATFDJ': now - day }, n: { '9100WOKING': 4, '9100WATFDJ': 2 }, slots: {} };
-    let failRead = false;
-    RailStationReach.store = {
-        async read() { if (failRead) throw new Error('offline'); return reachDoc; },
-        async merge() { /* read only */ },
-    };
-    RailStationReach.now = () => t;
-    RailStationReach.reset();
-    // Companies.
-    const origOps = RailStationOperators.store, origOpsNow = RailStationOperators.now, origLearn = RailStationOperators.learning;
-    let opsDoc: any = { ops: { GW: now - day, XR: now - day }, probedAt: now };
-    RailStationOperators.store = { async read() { if (failRead) throw new Error('offline'); return opsDoc; }, async merge() {} };
-    RailStationOperators.now = () => t;
-    RailStationOperators.learning = false; // production: read only
-    RailStationOperators.reset();
-    try {
-        assert.deepStrictEqual((await RailStationReach.get('9100PADTON')).to, ['9100WATFDJ', '9100WOKING']);
-        assert.deepStrictEqual(await RailStationOperators.list('9100PADTON', 'PAD'), ['GW', 'XR']);
-        // Watford Junction and XR removed from the stored records.
-        reachDoc = { to: { '9100WOKING': now - day }, n: { '9100WOKING': 4 }, slots: {} };
-        opsDoc = { ops: { GW: now - day }, probedAt: now };
-        t = now + RailStationReach.CACHE_MS + 1;
-        assert.deepStrictEqual((await RailStationReach.get('9100PADTON')).to, ['9100WOKING'], 'gone after the next read');
-        t = now + RailStationOperators.CACHE_MS + RailStationReach.CACHE_MS + 2;
-        assert.deepStrictEqual(await RailStationOperators.list('9100PADTON', 'PAD'), ['GW'], 'gone after the next read');
-        // A read that fails keeps what the server had, rather than nothing.
-        failRead = true;
-        t += Math.max(RailStationReach.CACHE_MS, RailStationOperators.CACHE_MS) + 1;
-        assert.deepStrictEqual((await RailStationReach.get('9100PADTON')).to, ['9100WOKING'], 'offline: kept');
-        assert.deepStrictEqual(await RailStationOperators.list('9100PADTON', 'PAD'), ['GW'], 'offline: kept');
-    } finally {
-        RailStationReach.store = origReach; RailStationReach.now = origReachNow; RailStationReach.reset();
-        RailStationOperators.store = origOps; RailStationOperators.now = origOpsNow; RailStationOperators.learning = origLearn; RailStationOperators.reset();
-    }
-});
-
-test('station search: a company removed since is not added back from a worker\'s older copy (PR #211 review)', async () => {
-    const origStore = RailStationOperators.store, origNow = RailStationOperators.now, origLearn = RailStationOperators.learning;
-    const day = 86_400_000;
-    let t = Date.UTC(2026, 11, 30, 12, 0);
-    let stored: Record<string, number> = { GW: t - day, XR: t - day };
-    RailStationOperators.store = {
-        async read() { return { ops: { ...stored }, probedAt: t }; },
-        async merge() {},
-        async all() { return new Map([['9100PADTON', { ...stored }]]); },
-    };
-    RailStationOperators.now = () => t;
-    RailStationOperators.learning = false;
-    RailStationOperators.reset();
-    try {
-        await RailStationOperators.loadIndex();
-        assert.deepStrictEqual(await RailStationOperators.list('9100PADTON', 'PAD'), ['GW', 'XR'], 'settings opened: this worker holds XR');
-        // XR removed by hand (or by a copy); the index is read again, settings are not opened.
-        stored = { GW: t - day };
-        t += 5 * 60_000;
-        await RailStationOperators.loadIndex();
-        assert.deepStrictEqual(RailStationOperators.cached('9100PADTON'), ['GW'], 'search: gone with the next index read');
-        // What this worker read after the index still counts until the index has it.
-        t += 60_000;
-        stored = { GW: t - day, HX: t };
-        t += RailStationOperators.CACHE_MS + 1;
-        assert.deepStrictEqual(await RailStationOperators.list('9100PADTON', 'PAD'), ['GW', 'HX']);
-        assert.deepStrictEqual(RailStationOperators.cached('9100PADTON'), ['GW', 'HX'], 'newer than the index: shown');
-        // A station the index does not hold: this worker's copy is all there is.
-        assert.deepStrictEqual(RailStationOperators.cached('9100NOTINDEXED'), []);
-    } finally {
-        RailStationOperators.store = origStore; RailStationOperators.now = origNow; RailStationOperators.learning = origLearn;
-        RailStationOperators.reset();
-    }
-});
-
-test('reach sizes: one read a day per station, a failed read counts 0 for a while', async () => {
-    const origStore = RailStationReach.store;
-    const origNow = RailStationReach.now;
-    let now = Date.UTC(2026, 11, 25, 12, 0);
-    const reads: string[] = [];
-    RailStationReach.store = {
-        async read(id) {
-            reads.push(id);
-            if (id === 'BAD') throw new Error('offline');
-            const old = now - 400 * 86_400_000;
-            return { to: { a: now, b: now, c: old }, n: {}, slots: {} } as any;
-        },
-        async merge() { /* not used */ },
-    };
-    RailStationReach.now = () => now;
-    RailStationReach.reset();
-    try {
-        assert.deepStrictEqual(await RailStationReach.reachSizes(['A', 'BAD', 'A']), { A: 3, BAD: 0 }, 'a place seen 400 days ago still counts: learned data is kept for good');
-        assert.deepStrictEqual(reads, ['A', 'BAD']);
-        await RailStationReach.reachSizes(['A', 'BAD']);
-        assert.deepStrictEqual(reads, ['A', 'BAD'], 'both remembered');
-        now += RailStationReach.CACHE_MS + 1;
-        await RailStationReach.reachSizes(['A', 'BAD']);
-        assert.deepStrictEqual(reads, ['A', 'BAD', 'BAD'], 'the failure is tried again after ten minutes');
-        now += RailStationReach.SIZE_MS;
-        await RailStationReach.reachSizes(['A']);
-        assert.deepStrictEqual(reads, ['A', 'BAD', 'BAD', 'A'], 'a day later, read again');
-    } finally {
-        RailStationReach.store = origStore;
-        RailStationReach.now = origNow;
-        RailStationReach.reset();
+        RailDataReplica.reset();
     }
 });
 
@@ -2105,83 +1331,35 @@ test('rail id: any case is a rail id, so no route mistakes a lower-case one for 
     assert.strictEqual(RailBoardService.isRailId('910GWATRLMN'), false);
 });
 
-test('reach: a failed write is not counted as known, and goes out with the next write (PR #208 review)', async () => {
-    RailStationService.replaceAll(FIXTURE);
-    const writes: Array<{ id: string; to: string[] }> = [];
-    let fail = true;
-    const origStore = RailStationReach.store;
-    const origNow = RailStationReach.now;
-    RailStationReach.store = {
-        async read() { return null; },
-        async merge(id, to) { if (fail) throw new Error('unavailable'); writes.push({ id, to: Object.keys(to) }); },
-    };
-    RailStationReach.now = () => Date.UTC(2026, 11, 24, 12, 0);
-    RailStationReach.reset();
-    try {
-        RailStationReach.observe('9100WATRLMN', { lines: { 'national-rail': { dirs: { all: { preds: [
-            { serviceId: 'w1', stops: [{ name: 'Woking', id: '9100WOKING', st: '12:30' }] },
-        ] } } } } });
-        await RailStationReach.flush();
-        assert.strictEqual(writes.length, 0);
-        assert.strictEqual((RailStationReach as any).known.get('9100WATRLMN')?.to?.['9100WOKING'], undefined, 'not known: it was not saved');
-        assert.ok((RailStationReach as any).pending.get('9100WATRLMN')?.to?.['9100WOKING'], 'back to waiting');
-        fail = false;
-        await RailStationReach.flush();
-        assert.deepStrictEqual(writes, [{ id: '9100WATRLMN', to: ['9100WOKING'] }]);
-        assert.ok((RailStationReach as any).known.get('9100WATRLMN').to['9100WOKING'], 'known once saved');
-    } finally {
-        RailStationReach.store = origStore;
-        RailStationReach.now = origNow;
-        RailStationReach.reset();
-    }
-});
-
-test('reach route: a cold station is fetched only within the hourly allowance (PR #208 review)', async () => {
+test('companies and destinations routes: answered from the copy, never a National Rail call (2026-12-31)', async () => {
     RailStationService.replaceAll(FIXTURE);
     PredictionCache.reset();
-    const { setReachFetches } = await import('../controllers/stationController');
-    const { WebRailBudget } = await import('../services/nationalRail/webRailService');
+    RailDataReplica.reset();
     const origBoard = RailBoardService.board;
-    const origReachStore = RailStationReach.store;
     let fetched = 0;
     (RailBoardService as any).board = async () => { fetched++; throw new Error('offline'); };
-    RailStationReach.store = { async read() { return null; }, async merge() {} };
-    RailStationReach.reset();
+    RailDataReplica.docs.railStationReach.set('9100WATRLMN', { to: { '9100WOKING': 1 }, n: { '9100WOKING': 40 }, tt: { until: Date.now() + 30 * 86_400_000 } });
+    RailDataReplica.docs.railStationOperators.set('9100WOKING', { ops: { SW: 1 } });
     try {
-        setReachFetches(new WebRailBudget(1, 1));
-        const ask = async () => { const r: any = res(); r.set = () => r; await StationController.getStationReach({ params: { naptanId: '9100WATRLMN' } } as any, r); return r; };
-        assert.strictEqual((await ask()).statusCode, 200);
-        assert.strictEqual(fetched, 1, 'the first is fetched');
-        const second = await ask();
-        assert.strictEqual(second.statusCode, 200, 'still answered, from what is learned');
-        assert.strictEqual(fetched, 1, 'over the allowance: not fetched');
+        const reach: any = res(); reach.set = () => reach;
+        await StationController.getStationReach({ params: { naptanId: '9100watrlmn' } } as any, reach);
+        assert.strictEqual(reach.statusCode, 200);
+        assert.deepStrictEqual(reach.body.to, ['9100WOKING']);
+        assert.strictEqual(reach.body.confident, true);
+        assert.ok(reach.body.top.some((t: any) => t.id === '9100WOKING'), 'suggested');
+        const ops: any = res(); ops.set = () => ops;
+        await StationController.getStationOperators({ params: { naptanId: '9100WOKING' } } as any, ops);
+        assert.deepStrictEqual(ops.body, { id: '9100WOKING', operators: ['SW'] });
+        const none: any = res(); none.set = () => none;
+        await StationController.getStationOperators({ params: { naptanId: '9100KNGX' } } as any, none);
+        assert.deepStrictEqual(none.body, { id: '9100KNGX', operators: [] }, 'no record: none, not an error');
+        assert.strictEqual(fetched, 0, 'no board fetched');
     } finally {
         (RailBoardService as any).board = origBoard;
-        RailStationReach.store = origReachStore;
-        RailStationReach.reset();
-        setReachFetches(null);
+        RailDataReplica.reset();
     }
 });
 
-test('companies: looks around a station are limited per hour (PR #208 review)', async () => {
-    const origAround = RailBoardService.operatorsAround;
-    const origStore = RailStationOperators.store;
-    const env = process.env.RAIL_OPERATORS_PROBES_PER_HOUR;
-    process.env.RAIL_OPERATORS_PROBES_PER_HOUR = '2';
-    let looks = 0;
-    (RailBoardService as any).operatorsAround = async () => { looks++; return { codes: ['SW'], answered: 2 }; };
-    RailStationOperators.store = { async read() { return null; }, async merge() {} };
-    RailStationOperators.reset();
-    try {
-        for (const [id, crs] of [['9100WATRLMN', 'WAT'], ['9100PADTON', 'PAD'], ['9100KNGX', 'KGX']]) await RailStationOperators.list(id, crs);
-        assert.strictEqual(looks, 2, 'two an hour: the third waits');
-    } finally {
-        (RailBoardService as any).operatorsAround = origAround;
-        RailStationOperators.store = origStore;
-        if (env === undefined) delete process.env.RAIL_OPERATORS_PROBES_PER_HOUR; else process.env.RAIL_OPERATORS_PROBES_PER_HOUR = env;
-        RailStationOperators.reset();
-    }
-});
 
 async function main() {
     let failed = 0;

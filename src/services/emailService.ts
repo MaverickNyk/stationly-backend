@@ -152,6 +152,29 @@ export class EmailService {
         }
     }
 
+    /**
+     * An email to the team (not a user), such as the National Rail timetable
+     * reminder. Unlike the user emails it throws when the send fails, so the
+     * caller can try again later. Logged and counted like the rest.
+     */
+    static async sendInternalEmail(emailType: string, to: string, email: { subject: string; html: string; text?: string }): Promise<void> {
+        const subject = `${pfx()}${email.subject}`;
+        let failure: string | null = null;
+        try {
+            const { error } = await resend.emails.send({ from: FROM, to, subject, html: email.html, text: email.text });
+            if (error) failure = error.message || JSON.stringify(error);
+        } catch (e: any) {
+            failure = e?.message || String(e);
+        }
+        // Awaited (unlike the user emails): a script that exits straight after
+        // would otherwise cut the log and the usage count off (PR #214 review).
+        if (failure) {
+            await this.logEmailToFirestore(emailType, to, subject, 'error', failure);
+            throw new Error(failure);
+        }
+        await this.logEmailToFirestore(emailType, to, subject, 'success');
+    }
+
     static async sendIosLaunchNotificationEmail(email: string, bcc?: string[]): Promise<void> {
         const subject = `${pfx()}Stationly’s next chapter: live on the Apple App Store 🚇`;
         try {
