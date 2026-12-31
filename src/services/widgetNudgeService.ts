@@ -36,9 +36,10 @@ import { DevicePushService, DevicePushOutcome } from './devicePushService';
  * The pacing is kept in this process's memory. Under PM2 cluster mode each
  * worker keeps its own, and the Syncer's ingest lands on whichever worker the
  * balancer picks, so with N workers a phone can be nudged up to N times per
- * [config.deviceMinMs] (code review, 2026-12-25). Production runs one worker
- * (`-i 1`, live_stream_ws); staging runs several, so its counts are an upper
- * bound. Apple's own budget still caps what is delivered.
+ * [config.deviceMinMs] (code review, 2026-12-25). Staging runs one worker
+ * (checked 2026-12-31); production's deploy starts one (`pm2 start ... -i 1`,
+ * live_stream_ws), not checked on the server. Apple's own budget still caps
+ * what is delivered.
  *
  * Behind the `widget.nudge` flag, default off.
  */
