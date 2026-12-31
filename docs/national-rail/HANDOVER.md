@@ -115,13 +115,20 @@ Endpoints are in CONTRACT §3; code is `src/services/nationalRailSelection.ts`,
 `src/services/railStationService.ts` and `src/controllers/stationController.ts`.
 
 - **Search and nearby:** `GET /stations/search?mode=national-rail`. Nearby is
-  within 30 miles (`RAIL_NEARBY_RADIUS_M`), up to 20 (`RAIL_NEARBY_LIMIT`),
+  within 30 miles (`RAIL_NEARBY_RADIUS_M`), up to 50 (`RAIL_NEARBY_LIMIT`),
   closest first. Rows carry company logos, Tube, Elizabeth line and airport
   marks; no line dot (owner).
 - **Twin stations:** `railInterchange.ts` pairs a rail station with TfL stops
   within `RAIL_TWIN_RADIUS_M` (500 m, cap 700) that share its name, for
   roundels and banner cards. Stations where only London Overground or
   Elizabeth line trains stop are left out of banner pairing.
+- **Stations only TfL's own trains call at (2026-12-31, owner):** 85 stations
+  whose companies are all Elizabeth line and/or Overground (Hackney Central,
+  Bond Street, Whitechapel...) are hidden from rail search, nearby and the
+  station list, kept as destinations, and found under their TfL mode;
+  `tflOnly` is not sent, because the app's card opens out of sight. They come
+  back with the card in the next app release. CONTRACT §3.2a, OPERATIONS
+  "Stations only TfL trains call at".
 - **Companies at a station:** `GET /stations/operators/:id` from
   `railStationOperators` (§3.4), never just what runs right now.
 - **Destinations:** `GET /stations/reach/:id`: places trains go, "Popular from
@@ -243,7 +250,7 @@ Code map and tests are in StationlyUI `docs/NATIONAL_RAIL.md`. Main pieces:
 | `NATIONALRAIL_LIVE_API_KEY`, `NATIONALRAIL_LIVE_LDBWS_URL` | backend env | none (secret) |
 | `NATIONALRAIL_MIN_VERSION_IOS`, `_ANDROID` | backend env | floors in `nationalRailGate.ts` |
 | `RAIL_TWIN_RADIUS_M` | backend env | 500, cap 700 |
-| `RAIL_NEARBY_RADIUS_M`, `RAIL_NEARBY_LIMIT` | backend env | 30 miles, 20 |
+| `RAIL_NEARBY_RADIUS_M`, `RAIL_NEARBY_LIMIT` | backend env | 30 miles, 50 (most allowed: 50) |
 | `RAIL_BANNER_OFF`, `_UNTIL`, `_SNOOZE_DAYS` | backend env | on, 2027-04-01, 14 |
 | `FLAG_NATIONAL_RAIL_*` | backend env | overrides for the flags |
 | `nationalrail.live.*` | Syncer properties | interval 30 s, 3,500 calls an hour |
@@ -302,8 +309,13 @@ In order, details in `OPERATIONS.md`:
 
 - A rail data write without `lastUpdatedTime` never reaches the servers' copies
   (applyRailTimetable.ts stamps it).
-- PM2 runs several workers in production: anything held in memory must be
-  rebuilt the same on each, or two requests disagree (pairing ETag bug, fixed).
+- PM2 may run several workers: anything held in memory must be rebuilt the
+  same on each, or two requests disagree (pairing ETag bug, fixed). Staging
+  runs one (cluster mode, `instances 1`, checked 2026-12-31). Production's
+  deploy starts it with `pm2 start ... -i 1` when it is not running and
+  `pm2 reload` keeps the count it has; not checked on the server (production
+  is not read). The live stream already needs one worker
+  (`StationStreamHub.assertSingleInstance`).
 - Before a server's copy is read (seconds after a restart), or before the
   first timetable is applied, there are no companies; the rail-index endpoint
   sends the plain list then, and the app rechecks within the hour.

@@ -61,7 +61,7 @@ const tflStops = (): TflStop[] => DataCacheService.getAllStations().map(t => ({
  * The TfL ids at each National Rail station for the station list, worked out
  * once a build of the TfL stops and of the stations (`RailInterchange.twinIds`).
  */
-let railTwinsMemo: { key: string; map: Map<string, string[]> } | null = null;
+let railTwinsMemo: { key: string; map: Map<string, string[]>; tflOnly: Set<string> } | null = null;
 
 /**
  * How long after a change to the stations' companies the list waits before
@@ -92,8 +92,8 @@ function railIndexTwins(): RailIndexTwins | undefined {
     // plain list, kept five minutes by phones' servers and an hour by phones).
     if (railTwinsMemo?.key !== key && !railTwinsSettled(RailDataReplica.changedAt(), Date.now())) {
         if (!railTwinsMemo) return undefined;
-        const held = railTwinsMemo.map;
-        return { key: railTwinsMemo.key, of: id => held.get(id) };
+        const held = railTwinsMemo;
+        return { key: held.key, of: id => held.map.get(id), tflOnly: id => held.tflOnly.has(id) };
     }
     if (railTwinsMemo?.key !== key) {
         // Only where a company other than TfL's own calls (owner, 2026-12-26):
@@ -104,10 +104,14 @@ function railIndexTwins(): RailIndexTwins | undefined {
         // another within 500 m. Every worker holds the same records, so the
         // same list (one ETag).
         const map = interchange.twinIds(RailStationService.all().filter(s => hasOwnRailCompany(RailStationOperators.of(s.id))));
-        railTwinsMemo = { key, map };
+        // Left out of the list altogether, from the same companies as the pairs.
+        const tflOnly = new Set(RailStationService.all()
+            .filter(s => NationalRailSelection.onlyTflModes(s, RailStationOperators.of(s.id), twinModes) !== null)
+            .map(s => s.id));
+        railTwinsMemo = { key, map, tflOnly };
     }
-    const map = railTwinsMemo.map;
-    return { key, of: id => map.get(id) };
+    const memo = railTwinsMemo;
+    return { key, of: id => memo.map.get(id), tflOnly: id => memo.tflOnly.has(id) };
 }
 
 /** TfL's own train companies: London Overground and the Elizabeth line. */

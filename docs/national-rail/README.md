@@ -34,6 +34,7 @@ companies and destinations").
 |---|---|
 | Station list (2,611 stations, NaPTAN refresh 2026-12-26) | Done, on staging |
 | Selection (search, nearby 30 miles, companies, destinations) | Done, on staging |
+| Stations only Elizabeth line / Overground trains call at (85) | Hidden from rail search, nearby and the banner on staging (uncommitted, 2026-12-31); shown again with a redirect card in the next app release (`CONTRACT.md` §3.2a) |
 | Live boards (Syncer, LDBWS) | Done, on staging with the live key |
 | Companies and destinations from the timetable (PR #214; learning removed) | Loaded on staging (until 15 May 2027); production loads with `ops/rail-timetable.sh prod` |
 | Timetable reminder email (production only) | Built; starts after production's first load |

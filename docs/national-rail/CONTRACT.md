@@ -50,8 +50,10 @@ calling point or destination is dropped, never guessed.
 - `lat`/`lon` may be absent (9 Elizabeth line stops; `coordsFrom` in the
   source data names the TfL doc to inherit from). The seeder fills them from
   that doc when it can and otherwise leaves the station out of nearby only.
-- `tflOnly`: `"elizabeth-line"` | `"overground"` | null. Set by the daily
-  timetable job (Phase 3+); null until then, which means "treat as shared".
+- `tflOnly`: `"elizabeth-line"` | `"overground"` | null. Never stored (null
+  on every doc): which stations only TfL's own trains call at is worked out
+  from their companies in memory (§3.2a). A stored value is still honoured.
+  Null means "treat as a rail station".
 - `memberIds`: every NaPTAN id at this CRS, canonical first.
 - `tflTwinIds`: TfL docs at the same place (`910G` + TIPLOC when one exists).
   Used for the "Also here" chips, whose modes are read from the twin docs at
@@ -113,6 +115,39 @@ Same option shape as TfL search:
   so a client can word it itself ("34 mi from PAD") without parsing the label.
 - `alsoHere`, `badges`, `operators`, `tflOnly`, `crs`, `distance` are additive
   keys old clients ignore.
+- `tflOnly` is always null in answers for now; see §3.2a.
+
+### 3.2a Stations only TfL's own trains call at (2026-12-31, owner)
+
+**Rule.** A station is left to TfL when every company in its
+`railStationOperators` record is one of TfL's own, `XR` (Elizabeth line) or
+`LO` (Overground), and its own TfL twins (`tflTwinIds`) have each of those
+modes (`NationalRailSelection.onlyTflModes`). Any other company's train,
+however rare, keeps it a rail station. So does a station whose companies are
+not known yet (no timetable loaded) or with no TfL twin in that mode.
+
+**Now (the app in review cannot change): hidden.** These stations are:
+- left out of picking a station: `/stations/search?mode=national-rail` with a
+  `searchKey` and no `from`, and nearby (lat/lon, no `searchKey`), before
+  nearby's limit of 50, so the list stays full (around Hackney 29 of the 50
+  nearest are Overground only);
+- left out of `/stations/rail-index` (§3.8), so of the banner's "near you";
+- kept as destinations: a search with `from=9100…` ("Where are you going?")
+  still returns them, because a rail board elsewhere shows their trains
+  (Walthamstow Central from Liverpool Street);
+- still served everywhere else by id (resolve, boards, the website), and
+  still found under their TfL mode (Overground, Elizabeth line).
+
+**`tflOnly` is not sent.** The app's card for it ("Only Overground trains
+call here", "Add as an Overground board") opens at the top of the station
+list, out of sight when the list is scrolled, so a tap looked like nothing
+happened (owner, 2026-12-31). Hiding avoids that card in the build in review.
+
+**Next app release.** Once the card opens beside the tapped station, the
+backend lists these stations again and sends `tflOnly` for those with one
+TfL mode (`NationalRailSelection.tflOnlyOf`). Stations with both
+(Whitechapel) need a card that offers either board, or stay hidden. Steps in
+`OPERATIONS.md`, "Stations only TfL trains call at".
 
 ### 3.3 `GET /stations/resolve?station=9100…&mode=national-rail&line=…&direction=…`
 Returns `{ "naptanId": "<canonical id>" }`, for the canonical id or any of the
@@ -232,8 +267,10 @@ settings. From the timetable, as operators are, not the board of the moment.
 Every National Rail station with a place, for the phone to measure itself
 (the banner's "near you") and to pair its own boards ("National Rail at
 Paddington"). `{ v: 1, count, stations: [[id, name, crs, lat, lon, tflIds?], ...] }`,
-ETag and `Cache-Control: public`. TfL-only stations and stations without a
-place are left out.
+ETag and `Cache-Control: public`. Stations only TfL's own trains call at
+(§3.2a, from their companies; 85 on the 2026-12-22 timetable) and stations
+without a place are left out. While no companies are held (no timetable yet)
+none are left out for that reason.
 
 - `tflIds` (sixth cell, since 2026-12-26, only where there are some): the TfL
   stop ids (NaPTAN and hub) at that station, from `RailInterchange.twinIds`:

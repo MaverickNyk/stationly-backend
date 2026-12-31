@@ -307,6 +307,9 @@ Findings while building:
       app adds nothing. Station step shows "Also here: Elizabeth line, Tube"
       under the name; a `tflOnly` station opens a card offering that TfL board
       (switches mode and searches the name) instead of being picked.
+      **2026-12-31:** the card opens at the top of the list, out of sight when
+      scrolled; the backend hides these stations instead and sends no
+      `tflOnly` until the next app release (CONTRACT §3.2a).
 - [x] "Where are you going?" replaces the line/direction step for rail
       (`RailDestinationScreen`): "All departures", chips from the direction's
       `destinations` (frequentCallingPoints), and search over any rail station
@@ -481,6 +484,15 @@ decision, and the production steps in `OPERATIONS.md` "Going live".
 
 Track a train, per-train alerts, Delay Repay reminders, morning/evening flip,
 merged Tube + rail boards, Push Port mirror (July module revived).
+
+- [ ] **Next app release: TfL-only stations back, with the card in view**
+      (owner, 2026-12-31). App: open the `tflOnly` card beside the tapped
+      station (or scroll to it), Android and iOS, both themes; decide
+      Whitechapel (both lines: a card offering either board, or stay hidden).
+      Backend: send `tflOnly` from `NationalRailSelection.tflOnlyOf` and stop
+      hiding, only for app versions with the fixed card (version floor, like
+      `nationalRailGate.ts`); older versions keep them hidden. Steps:
+      `OPERATIONS.md`, "Stations only TfL trains call at".
 
 ---
 
@@ -1715,3 +1727,52 @@ version floor or `isRailId`, and no rail text reaches a TfL-only account.
 - Tests: `railSchedule.test.ts` (10), `railTimetable.test.ts` rewritten on
   journeys (14), `nationalRail.test.ts` 83 (learning tests removed, read
   tests rewritten); full `npm test` passes.
+
+### 2026-12-31: stations only TfL's own trains call at, hidden (staging, uncommitted)
+
+- **Why (owner):** Overground and Elizabeth line are their own modes, so a
+  National Rail board at a station only their trains call at repeats a TfL
+  board with worse times. The redirect card the app already has opens at the
+  top of the station list, out of sight when scrolled, and the app in review
+  cannot change, so hide them for now and show them with the card later.
+- **Rule:** `NationalRailSelection.onlyTflModes`: every company in the
+  timetable is `XR` or `LO`, and the station's own TfL twins have each mode.
+  From memory; no Firestore; follows each timetable load.
+- **Counted on the 2026-12-22 timetable:** 85 stations, every one with its
+  TfL twin in the same mode on staging. Overground only (67), for example
+  Hackney Central, Walthamstow Central, Chingford, Enfield Town, Watford High
+  Street, Canada Water, Shoreditch High Street, Clapham High Street.
+  Elizabeth line only (17): Acton Main Line, Bond Street, Brentwood, Canary
+  Wharf, Chadwell Heath, Custom House, Forest Gate, Gidea Park, Goodmayes,
+  Hanwell, Harold Wood, Heathrow Terminal 4, Ilford, Manor Park, Maryland,
+  Tottenham Court Road, Woolwich. Both (1): Whitechapel. Another 65 have
+  either line plus another company (Stratford, Liverpool Street, Clapham
+  Junction, Paddington) and stay.
+- **Where:** left out of rail station search and nearby (`search`, not with
+  `from`), and of `/stations/rail-index` (`railIndexTwins` memo, the same
+  companies and settle rule as the pairs). Kept as destinations. `tflOnly`
+  not sent (it was briefly, and the card showed out of sight on the Pixel).
+- **Staging check:** rail search for Hackney Central, Bond Street and
+  Whitechapel finds nothing; Stratford, Clapham Junction, Paddington and
+  Liverpool Street as before; nearby around Hackney without Hackney Central;
+  station list 2,611 to 2,526, pairs 107 unchanged; Walthamstow Central still
+  a destination from Liverpool Street; Overground search and the Hackney
+  Central and King's Cross TfL boards normal. Backup of the three files on
+  the server: `/tmp/bak-20261231-tflonly`.
+- **Cost of the choice:** a search for "Bond Street" under National Rail
+  finds nothing, with no hint to look under Elizabeth line, until the card is
+  back. Whitechapel needs two TfL boards instead of one rail board with both.
+- **Code review fix:** nearby left them out after its limit of 50, so around
+  Hackney (29 of the 50 nearest are Overground only) the list fell to 21; now
+  they are left out first and the list stays at 50. Docs that still said
+  nearby shows 20 corrected to 50 (the code's default since 2026-12-21).
+- **Tests:** `nationalRail.test.ts` "TfL only: …" (rule, both lines, unknown
+  companies, no twin, search, nearby and its limit, destinations, the station list),
+  "rail index endpoint: stations only TfL trains call at are left out" (the
+  controller with TfL stops and companies held; fails with the filter off),
+  and the search option shape test; full `npm test` passes.
+- **Second review:** callers traced in every repo. Only the app's National
+  Rail picker and banner use these answers: the admin health probe searches
+  TfL, and neither the Syncer nor the website reads them. A station picked
+  before (the app's three recent stations, kept on the phone) can still be
+  tapped from recents; only staging testers have rail recents.

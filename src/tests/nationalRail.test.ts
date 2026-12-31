@@ -186,6 +186,59 @@ test('twin pairing: only stations with a company other than TfL\'s own (2026-12-
     assert.strictEqual(hasOwnRailCompany(['lo', 'SN']), true);
 });
 
+test('TfL only: a station whose only trains are one TfL company is left to its TfL board (2026-12-31)', () => {
+    const tm = (id: string) => (id === '910GHACKNYC' ? ['overground'] : id === '910GBONDST' ? ['elizabeth-line', 'tube'] : id === '910GWCHAPEL' ? ['elizabeth-line', 'overground'] : []);
+    const hackney = station({ id: '9100HACKNYC', crs: 'HKC', shortName: 'Hackney Central', tflTwinIds: ['910GHACKNYC'] });
+    const bond = station({ id: '9100BONDST2', crs: 'BDZ', shortName: 'Bond Street', tflTwinIds: ['910GBONDST'] });
+    const whitechapel = station({ id: '9100WCHAPXR', crs: 'ZLW', shortName: 'Whitechapel', tflTwinIds: ['910GWCHAPEL'] });
+    const lonely = station({ id: '9100LONELY', crs: 'LNY', shortName: 'Lonely', tflTwinIds: [] });
+    assert.strictEqual(NationalRailSelection.tflOnlyOf(hackney, ['LO'], tm), 'overground');
+    assert.strictEqual(NationalRailSelection.tflOnlyOf(hackney, ['lo'], tm), 'overground', 'codes in any case');
+    assert.strictEqual(NationalRailSelection.tflOnlyOf(bond, ['XR'], tm), 'elizabeth-line');
+    assert.strictEqual(NationalRailSelection.tflOnlyOf(hackney, ['LO', 'GN'], tm), null, 'another company calls: a rail station');
+    assert.strictEqual(NationalRailSelection.tflOnlyOf(whitechapel, ['LO', 'XR'], tm), null, 'both: one rail board shows the two');
+    assert.strictEqual(NationalRailSelection.tflOnlyOf(hackney, [], tm), null, 'companies not known yet');
+    assert.strictEqual(NationalRailSelection.tflOnlyOf(lonely, ['LO'], tm), null, 'no TfL twin in that mode to switch to');
+    assert.strictEqual(NationalRailSelection.tflOnlyOf(bond, ['LO'], tm), null, 'twin in another mode only');
+    // Left out for now (owner, 2026-12-31): one TfL line or both, each with its TfL board.
+    assert.deepStrictEqual(NationalRailSelection.onlyTflModes(whitechapel, ['XR', 'LO'], tm), ['elizabeth-line', 'overground']);
+    assert.deepStrictEqual(NationalRailSelection.onlyTflModes(hackney, ['LO'], tm), ['overground']);
+    assert.strictEqual(NationalRailSelection.onlyTflModes(hackney, ['LO', 'XR'], tm), null, 'no Elizabeth line board there');
+    assert.strictEqual(NationalRailSelection.onlyTflModes(whitechapel, ['XR', 'C2'], tm), null, 'another company calls');
+    assert.strictEqual(NationalRailSelection.onlyTflModes(whitechapel, [], tm), null);
+    // Not sent yet (the app's card opens out of sight): picking a station leaves them out instead.
+    const ops = (id: string) => (id === '9100HACKNYC' ? ['LO'] : id === '9100PADTON' ? ['GW', 'XR'] : []);
+    assert.strictEqual(NationalRailSelection.toOption(hackney, tm, { operatorsOf: ops }).tflOnly, null, 'no mark sent');
+    RailStationService.replaceAll([...FIXTURE, { ...hackney, lat: 51.547, lon: -0.056 }]);
+    const tmAll = (id: string) => [...tm(id), ...twinModes(id)];
+    const extras = { operatorsOf: ops };
+    const pick = NationalRailSelection.search({ searchKey: 'Hackney' }, tmAll, extras).map(o => o.id);
+    assert.ok(!pick.includes('9100HACKNYC'), 'Overground only: picked under Overground, not here');
+    const dest = NationalRailSelection.search({ searchKey: 'Hackney', from: '9100PADTON' }, tmAll, extras).map(o => o.id);
+    assert.ok(dest.includes('9100HACKNYC'), 'still a destination');
+    const near = NationalRailSelection.search({ lat: 51.547, lon: -0.056 }, tmAll, extras).map(o => o.id);
+    assert.ok(!near.includes('9100HACKNYC'), 'nor nearby');
+    // Left out before the limit: with room for one, the nearest rail station fills it.
+    const limit = process.env.RAIL_NEARBY_LIMIT;
+    process.env.RAIL_NEARBY_LIMIT = '1';
+    try {
+        const one = NationalRailSelection.search({ lat: 51.547, lon: -0.056 }, tmAll, extras).map(o => o.id);
+        assert.strictEqual(one.length, 1, 'still one station, not none');
+        assert.notStrictEqual(one[0], '9100HACKNYC');
+    } finally {
+        if (limit === undefined) delete process.env.RAIL_NEARBY_LIMIT; else process.env.RAIL_NEARBY_LIMIT = limit;
+    }
+    assert.ok(NationalRailSelection.search({ searchKey: 'Paddington' }, tmAll, extras).some(o => o.id === '9100PADTON'), 'Paddington stays');
+    assert.ok(NationalRailSelection.search({ searchKey: 'Hackney' }, tmAll).some(o => o.id === '9100HACKNYC'), 'companies not given: kept');
+    // The station list leaves them out when the pairs say so, and is rebuilt when that changes.
+    const plain = RailStationService.index({ key: 'a', of: () => undefined });
+    assert.ok(plain.stations.some(r => r[0] === '9100HACKNYC'));
+    const marked = RailStationService.index({ key: 'b', of: () => undefined, tflOnly: id => id === '9100HACKNYC' });
+    assert.ok(!marked.stations.some(r => r[0] === '9100HACKNYC'), 'Overground only: not offered as a rail station nearby');
+    assert.ok(marked.stations.some(r => r[0] === '9100WATRLMN'));
+    RailStationService.replaceAll(FIXTURE);
+});
+
 test('mode order: National Rail first, left of Bus, served and switchable (2026-12-26)', () => {
     const { orderModes, railModeFirst } = require('../services/railBannerService');
     const list = [{ modeName: 'bus' }, { modeName: 'dlr' }, { modeName: 'national-rail' }, { modeName: 'tube' }];
@@ -213,6 +266,35 @@ test('rail index endpoint: public and cached, never takes a location', () => {
     StationController.getRailIndex({ query: {}, params: {}, headers: {} } as any, empty);
     assert.strictEqual(empty.statusCode, 503, 'not loaded yet is "retry", never an empty list');
     RailStationService.replaceAll(FIXTURE);
+});
+
+test('rail index endpoint: stations only TfL trains call at are left out, from the companies held (2026-12-31)', () => {
+    const { RailInterchangeIndex } = require('../services/nationalRail/railInterchange');
+    const tfl: Map<string, any> = (DataCacheService as any).stations;
+    const added = ['910GHACKNYC', '910GPADTON'];
+    const hackney = station({ id: '9100HACKNYC', crs: 'HKC', shortName: 'Hackney Central', lat: 51.5470, lon: -0.0560, tflTwinIds: ['910GHACKNYC'] });
+    RailDataReplica.reset();
+    RailInterchangeIndex.reset();
+    try {
+        tfl.set('910GHACKNYC', { id: '910GHACKNYC', naptanId: '910GHACKNYC', commonName: 'Hackney Central Rail Station', lat: 51.5470, lon: -0.0560, modes: { overground: {} } });
+        tfl.set('910GPADTON', { id: '910GPADTON', naptanId: '910GPADTON', commonName: 'London Paddington Rail Station', lat: 51.5160, lon: -0.1762, modes: { 'elizabeth-line': {} } });
+        RailStationService.replaceAll([...FIXTURE, hackney]);
+        RailDataReplica.docs.railStationOperators.set('9100HACKNYC', { ops: { LO: 1 }, lastUpdatedTime: 1 });
+        RailDataReplica.docs.railStationOperators.set('9100PADTON', { ops: { GW: 1, XR: 1 }, lastUpdatedTime: 1 });
+        const r: any = res();
+        r.set = () => r;
+        StationController.getRailIndex({ query: {}, params: {}, headers: {} } as any, r);
+        assert.strictEqual(r.statusCode, 200);
+        const ids = r.body.stations.map((row: any[]) => row[0]);
+        assert.ok(!ids.includes('9100HACKNYC'), 'Overground only: left to the Overground board');
+        assert.ok(ids.includes('9100PADTON'), 'Paddington: other companies call');
+        assert.ok(ids.includes('9100WATRLMN'), 'companies not known: kept');
+    } finally {
+        for (const id of added) tfl.delete(id);
+        RailDataReplica.reset();
+        RailInterchangeIndex.reset();
+        RailStationService.replaceAll(FIXTURE);
+    }
 });
 
 test('rail index: the pairs wait until a timetable apply has settled, keeping the last whole list (PR #214 review)', () => {
@@ -500,8 +582,9 @@ test('selection: search option shape (CONTRACT §3.2), "Also here" from twins, b
         id: '9100PADTON', label: 'London Paddington', secondaryLabel: 'PAD', iconUrl: null,
         tags: [], crs: 'PAD', alsoHere: ['elizabeth-line'], badges: [], operators: [], tflOnly: null,
     });
-    const [bond] = NationalRailSelection.search({ searchKey: 'bond' }, twinModes);
-    assert.strictEqual(bond.tflOnly, 'elizabeth-line');
+    // A stored TfL-only mark: left to the TfL board, not offered to pick (2026-12-31).
+    assert.ok(!NationalRailSelection.search({ searchKey: 'bond' }, twinModes).some(o => o.id === '9100BONDST'));
+    assert.strictEqual(NationalRailSelection.toOption(FIXTURE[6], twinModes).tflOnly, 'elizabeth-line', 'the row still says why');
 });
 
 test('selection: airport and ferry marks by station code, companies passed through (2026-12-25)', () => {
