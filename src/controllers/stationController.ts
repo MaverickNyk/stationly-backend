@@ -12,6 +12,7 @@ import { RailDataReplica } from '../services/nationalRail/railDataReplica';
 import { RailInterchangeIndex, TflStop } from '../services/nationalRail/railInterchange';
 import { RailStationOperators } from '../services/nationalRail/railStationOperators';
 import { RailStationReach } from '../services/nationalRail/railStationReach';
+import { withoutTflRun } from '../services/nationalRail/tflRunTrains';
 import { RAIL_OFF_BODY, RailSwitch, RailSwitchedOffError } from '../services/nationalRail/railSwitch';
 import { TFL_LINE_COLORS } from '../utils/tflUtils';
 import { getIconUrl } from '../utils/formatters';
@@ -49,6 +50,31 @@ async function closedLabeller(req: Request, res: Response, mode: string | undefi
 /** TfL modes served at a TfL doc, for National Rail's "Also here". */
 const twinModes = (tflId: string): string[] =>
     Object.keys(DataCacheService.getStationById(tflId)?.modes ?? {});
+
+/**
+ * TfL modes served anywhere in a TfL doc's station, for the TfL-only rule:
+ * Gunnersbury's rail stop (910GGNRSBRY) and its Tube stop (940GZZLUGBY) share
+ * TfL's station code (icsCode 1000094). Not [DataCacheService.stationsInGroup],
+ * which goes by each stop's own id first and keeps the two apart. Only asked
+ * for stations whose trains are all TfL's, so the scan is rare.
+ */
+let icsModesMemo: { key: string; modes: Map<string, string[]> } | null = null;
+const twinGroupModes = (tflId: string): string[] => {
+    const ics = (DataCacheService.getStationById(tflId) as any)?.icsCode;
+    if (!ics) return twinModes(tflId);
+    // Kept while TfL's stops are the same build; nearby asks again on every request.
+    const key = RailInterchangeIndex.builtKey();
+    if (icsModesMemo?.key !== key) icsModesMemo = { key, modes: new Map() };
+    const held = icsModesMemo.modes.get(ics);
+    if (held) return held;
+    const modes = new Set<string>();
+    for (const t of DataCacheService.getAllStations()) {
+        if ((t as any).icsCode === ics) for (const m of Object.keys(t.modes ?? {})) modes.add(m);
+    }
+    const out = [...modes];
+    icsModesMemo.modes.set(ics, out);
+    return out;
+};
 
 /** TfL's stops as `RailInterchange` needs them: only built every few hours (`RailInterchangeIndex`). */
 const tflStops = (): TflStop[] => DataCacheService.getAllStations().map(t => ({
@@ -108,7 +134,7 @@ function railIndexTwins(): RailIndexTwins | undefined {
         const withOps = RailStationService.all().map(s => ({ s, ops: RailStationOperators.of(s.id) }));
         const map = interchange.twinIds(withOps.filter(x => hasOwnRailCompany(x.ops)).map(x => x.s));
         const tflOnly = new Set(withOps
-            .filter(x => NationalRailSelection.onlyTflModes(x.s, x.ops, twinModes) !== null)
+            .filter(x => NationalRailSelection.onlyTflModes(x.s, x.ops, twinModes, twinGroupModes) !== null)
             .map(x => x.s.id));
         railTwinsMemo = { key, map, tflOnly };
     }
@@ -116,11 +142,9 @@ function railIndexTwins(): RailIndexTwins | undefined {
     return { key, of: id => memo.map.get(id), tflOnly: id => memo.tflOnly.has(id) };
 }
 
-/** TfL's own train companies: London Overground and the Elizabeth line. */
-const TFL_RAIL_COMPANIES = new Set(['LO', 'XR']);
-/** Whether a company other than TfL's own calls at a station, from its known companies. */
+/** Whether a company other than TfL's own (tflRunTrains.ts) calls at a station, from its known companies. */
 export function hasOwnRailCompany(operators: string[]): boolean {
-    return operators.some(code => !TFL_RAIL_COMPANIES.has(code.toUpperCase()));
+    return withoutTflRun(operators).length > 0;
 }
 
 function formatDistance(meters: number): string {
@@ -258,7 +282,10 @@ export class StationController {
         try {
             const station = RailStationService.get(naptanId);
             if (!station) return res.status(404).json({ error: "Station not found", message: `No National Rail station '${naptanId}'.`, naptanId });
-            const operators = RailStationOperators.of(station.id);
+            // The companies whose trains its board shows: not TfL's own, which
+            // rail boards leave out (tflRunTrains.ts), so "Trains to show" never
+            // offers one whose trains never come.
+            const operators = withoutTflRun(RailStationOperators.of(station.id));
             res.set('Cache-Control', 'private, max-age=600');
             return res.json({ id: station.id, operators });
         } catch (error) {
@@ -314,6 +341,8 @@ export class StationController {
                 operatorsOf: id => RailStationOperators.of(id),
                 modesNear: (st: RailStation) => RailInterchangeIndex.get(tflStops).modesNear(st),
                 reachSizeOf: id => RailStationReach.sizeOf(id),
+                // Tube-only stations' Tube is at the twin's whole TfL station, as in search.
+                groupModes: twinGroupModes,
             });
             res.set('Cache-Control', 'private, max-age=600');
             return res.json({ id: station.id, crs: station.crs, ...reach, top });
@@ -629,6 +658,7 @@ export class StationController {
             try {
                 const rows = NationalRailSelection.search(req.query, twinModes, {
                     operatorsOf: id => RailStationOperators.of(id),
+                    groupModes: twinGroupModes,
                     modesNear: st => RailInterchangeIndex.get(tflStops).modesNear(st),
                     reachSizeOf: id => RailStationReach.sizeOf(id),
                 });

@@ -6,6 +6,7 @@
  */
 import assert from 'assert';
 import { buildRead, dayType, Call, Journey, Link, TimetableRead } from '../services/nationalRail/railTimetable';
+import { isTflRun, withoutTflRun, TFL_RUN_COMPANIES } from '../services/nationalRail/tflRunTrains';
 import { isHolidayService } from '../utils/bankHolidays';
 
 let passed = 0, failed = 0;
@@ -31,7 +32,7 @@ function sample(): TimetableRead {
         ['J4', { ssd: MONDAY, toc: 'SN', calls: [at('A', 'b'), at('X', 'ba'), at('F', 'a')] }],
         ['J5', { ssd: MONDAY, toc: 'GW', calls: [at('A', 'b'), at('C', 'ba'), at('H', 'ba'), at('I', 'a')] }],
         ['J6', { ssd: MONDAY, toc: 'GW', calls: [at('H', 'b'), at('K', 'a')] }],
-        ['J7', { ssd: MONDAY, toc: 'LO', calls: [at('L', 'b'), at('M', 'a')] }],
+        ['J7', { ssd: MONDAY, toc: 'LE', calls: [at('L', 'b'), at('M', 'a')] }],
         ['J8', { ssd: MONDAY, toc: 'LM', calls: [at('N', 'b'), at('M', 'ba'), at('P', 'a')] }],
         ['J9', { ssd: '2027-01-10', toc: 'GW', calls: [at('A', 'b'), at('Q', 'a')] }],
         ['J10', { ssd: '2027-01-12', toc: 'GW', calls: [at('A', 'b'), at('R', 'a')] }],
@@ -84,7 +85,7 @@ test('operators come from the trains that call', () => {
     assert.deepStrictEqual(ops(r, 'A'), ['GW', 'SN']);
     assert.deepStrictEqual(ops(r, 'F'), ['SN']);
     assert.deepStrictEqual(ops(r, 'X'), ['SN']);
-    assert.deepStrictEqual(ops(r, 'M'), ['LM', 'LO']);
+    assert.deepStrictEqual(ops(r, 'M'), ['LE', 'LM']);
 });
 
 test('a train that divides reaches both portions; one that joins carries the portion on', () => {
@@ -115,6 +116,38 @@ test('a divide whose other train is missing, or that never reaches the place, ad
     ]);
     assert.deepStrictEqual(pairs(r, 'A'), ['B']);
     assert.deepStrictEqual(r.associations, { seen: 2, used: 0 });
+});
+
+test('TfL\'s own trains: their company is kept, their destinations are not (2027-01-01)', () => {
+    // Abbey Wood-like: Southeastern to Woolwich Arsenal, the Elizabeth line to
+    // Whitechapel; Gunnersbury-like: the Overground and the Tube only.
+    const journeys = new Map<string, Journey>([
+        ['SE1', { ssd: MONDAY, toc: 'SE', calls: [at('A', 'b'), at('W', 'ba'), at('LB', 'a')] }],
+        ['XR1', { ssd: MONDAY, toc: 'XR', calls: [at('A', 'b'), at('WC', 'ba'), at('LB', 'a')] }],
+        ['LO1', { ssd: MONDAY, toc: 'LO', calls: [at('G', 'b'), at('R', 'a')] }],
+        ['LT1', { ssd: MONDAY, toc: 'LT', calls: [at('G', 'b'), at('R', 'a')] }],
+        ['SW1', { ssd: MONDAY, toc: 'SW', calls: [at('R', 'b'), at('WAT', 'a')] }],
+        // A TfL train joining a National Rail one (made up: none do today).
+        ['LO2', { ssd: MONDAY, toc: 'lo', calls: [at('Z', 'b'), at('R', 'a')] }],
+    ]);
+    const r = buildRead(journeys, new Map([[MONDAY, 6]]), [{ tiploc: 'RRR', category: 'JJ', main: 'SW1', assoc: 'LO2' }]);
+    assert.deepStrictEqual(ops(r, 'A'), ['SE', 'XR'], 'the companies still list the Elizabeth line: the TfL-only rule reads them');
+    assert.deepStrictEqual(ops(r, 'G'), ['LO', 'LT']);
+    assert.deepStrictEqual(pairs(r, 'A'), ['LB', 'W'], 'not Whitechapel: only the Elizabeth line goes there');
+    assert.strictEqual(r.reach.get('A')!.get('LB'), 1, 'Southeastern\'s train alone counts');
+    assert.deepStrictEqual(pairs(r, 'G'), [], 'a TfL-only station reaches nothing a rail board shows');
+    assert.deepStrictEqual(pairs(r, 'Z'), [], 'nor through a join, in any case of code');
+    assert.deepStrictEqual(r.associations, { seen: 1, used: 1 }, 'matched, so the build\'s check still counts it');
+    assert.strictEqual(r.journeys, 6, 'every train is still a train of the day');
+});
+
+test('TfL\'s own codes: the Overground, the Elizabeth line, the Tube; nothing else', () => {
+    assert.deepStrictEqual([...TFL_RUN_COMPANIES].sort(), ['LO', 'LT', 'XR']);
+    for (const c of ['LO', 'XR', 'LT', 'lo', ' xr ', 'Lt']) assert.ok(isTflRun(c), c);
+    // Merseyrail and the Tyne and Wear Metro are not TfL's; nor Lumo, c2c, Heathrow Express.
+    for (const c of ['ME', 'TW', 'LD', 'CC', 'HX', 'GW', '', null, undefined, 'LOX']) assert.ok(!isTflRun(c as any), String(c));
+    assert.deepStrictEqual(withoutTflRun(['SE', 'XR', 'TL', 'lo', 'LT']), ['SE', 'TL'], 'in their order');
+    assert.deepStrictEqual(withoutTflRun([]), []);
 });
 
 test('day types', () => {

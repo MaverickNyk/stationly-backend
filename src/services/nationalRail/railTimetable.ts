@@ -15,10 +15,16 @@
  *    real, but it is not counted as a day of the usual timetable;
  *  - an edge: left out.
  *
+ * TfL's own trains (Overground, Elizabeth line, Tube: tflRunTrains.ts) add
+ * their operator, which the rule leaving a TfL-only station to its TfL boards
+ * reads, but no destination: rail boards do not show them, so a place only
+ * they reach would be a destination with an empty board (owner, 2027-01-01).
+ *
  * Pure: no Firestore, no network; tests need no data.
  */
 
 import { isHolidayService } from '../../utils/bankHolidays';
+import { isTflRun } from './tflRunTrains';
 
 /** A date with fewer trains than this share of the fullest (both scaled by [USUAL_SHARE]) is a snapshot's edge, not a whole day. */
 export const WHOLE_DAY_SHARE = 0.6;
@@ -48,11 +54,12 @@ export interface TimetableRead {
     dates: TimetableDate[];
     /** Passenger trains on [days]. */
     journeys: number;
-    /** Station id -> the operator codes that call there (on [days] and holidays). */
+    /** Station id -> the operator codes that call there (on [days] and holidays), TfL's own included. */
     operators: Map<string, Set<string>>;
     /**
-     * Station id -> station id -> trains a day going there directly: the
-     * average over [days], rounded up. 0 where the only trains were on a holiday.
+     * Station id -> station id -> National Rail trains a day going there
+     * directly (TfL's own left out): the average over [days], rounded up. 0
+     * where the only trains were on a holiday.
      */
     reach: Map<string, Map<string, number>>;
     /** Divides and joins seen in the file, and how many of them joined up two journeys we kept. */
@@ -133,6 +140,8 @@ export function buildRead(journeys: Map<string, Journey>, perDay: Map<string, nu
             if (!set) { set = new Set(); operators.set(c.id, set); }
             set.add(j.toc);
         }
+        // TfL's own: its company, but no destinations (the header).
+        if (isTflRun(j.toc)) continue;
         const seen = new Set<string>();
         along(j.calls, seen, weight);
         if (linked.has(rid)) pairsOf.set(rid, seen);
@@ -149,6 +158,10 @@ export function buildRead(journeys: Map<string, Journey>, perDay: Map<string, nu
         const iMain = at(main.calls);
         const iAssoc = at(assoc.calls);
         if (iMain < 0 || iAssoc < 0) continue;
+        // One of TfL's own: matched, so counted as used (the build's check that
+        // the file's divides and joins were read), but it reaches nothing a
+        // rail board shows.
+        if (isTflRun(main.toc) || isTflRun(assoc.toc)) { used++; continue; }
         const seen = pairsOf.get(l.main!) ?? new Set<string>();
         const theirs = pairsOf.get(l.assoc!) ?? new Set<string>();
         /** From before the place on one to the place and after on the other: only pairs that cross it. */
