@@ -39,6 +39,22 @@ decisions behind it. Exact shapes are in `docs/national-rail/CONTRACT.md`.
   byte into the Syncer's test resources). **Change a rule in both, regenerate
   the expected files, in one change.**
 - **Decision:** pure; the board's own `generatedAt` is the only "now".
+- **National Rail trains only (owner, 2027-01-01):** services run by TfL
+  (`LO`, `XR`, `LT`, `tflRunTrains.ts`), buses replacing them too, are left
+  out; they are on TfL's own boards. No `lineHint` is set any more.
+  CONTRACT §4.1.
+
+### `tflRunTrains.ts`: TfL's own trains
+- **What:** the codes (`LO` Overground, `XR` Elizabeth line, `LT` London
+  Underground on Network Rail track), `isTflRun` and `withoutTflRun`.
+- **Used by:** the transform (boards), `railBoardService.ts` (a full board
+  holding them gets the plain board; no stop lookups for them),
+  `railTimetable.ts` (no destinations from them), the controller and
+  `nationalRailSelection.ts` (company lists sent without them;
+  `hasOwnRailCompany`). The stored companies keep them, for
+  `onlyTflModes`.
+- **Lockstep:** the Syncer's `TflRunTrains.java` has the same codes. Change
+  both, with the golden files.
 
 ### `railBoardService.ts`: boards for the API
 - **What:** `/stations/predictions/9100…` and the stream's warm-up. Tiers:
@@ -46,6 +62,12 @@ decisions behind it. Exact shapes are in `docs/national-rail/CONTRACT.md`.
   `getOrFetch` (a crowd costs one call), else 503.
 - **Why the longer age (150 s):** the Syncer resends an unchanged board every
   4 cycles, and the board carries its own `lut` so the app labels it honestly.
+- **Shared with TfL:** a full board (ten rows) with any TfL train takes the
+  busy path (plain board, stop lookups), because the transform leaves those
+  rows out and ten could be five. Busy and quiet are still judged on every row.
+  The plain board is 40 rows, TfL's among them: two hours at Abbey Wood, less
+  at a big station at the peak. A quiet board fills up from the two hours
+  after with its own trains only (`addLater`; PR #219 review).
 - **429s:** a refusal naming the gateway's spike arrest is retried once after
   2 to 3 s (it refuses every consumer at once at busy moments, staging
   2026-12-23). Any other 429 is not retried. Syncer twin:
@@ -142,6 +164,11 @@ decisions behind it. Exact shapes are in `docs/national-rail/CONTRACT.md`.
   second platform). Places with passengers that are not ours are listed
   (`unmatched`) for the build's station check, which leaves out
   `src/data/nationalRail/notNationalRail.json`.
+- **TfL's own trains (2027-01-01):** an `LO`, `XR` or `LT` journey adds its
+  company (the TfL-only rule needs it) but no destination, since rail boards
+  do not show it; a divide or join with one counts as matched and adds
+  nothing. On the 2026-12-22 timetable that removed 151 stations' worth of
+  destinations (Paddington 140 to 115), and no company.
 
 ### `railTimetableReminder.ts`: when to load the next timetable
 - **What:** production's backend emails support 21 days before the
@@ -179,7 +206,7 @@ decisions behind it. Exact shapes are in `docs/national-rail/CONTRACT.md`.
 | File | What and why |
 |---|---|
 | `../nationalRailGate.ts` | Version floor per platform (`NATIONALRAIL_MIN_VERSION_*`), set above any build until the rail build ships, because the flag is per platform not per version and an old build would draw cancellations as countdowns. Strips rail from old builds' profiles and keeps it on save (`keepingRail`), so an old phone never deletes a station added on a new one. |
-| `../nationalRailSelection.ts` | Search, nearby, resolve, line and direction for `mode=national-rail`, as pure functions; no Firestore; airport and ferry marks by station code; "Also here" TfL modes (never bus). Stations only TfL's own trains call at (`onlyTflModes`: companies all `XR`/`LO`, a twin in each mode) are left out of picking a station, kept as destinations; `tflOnly` not sent until the app's card is fixed (CONTRACT §3.2a, 2026-12-31). |
+| `../nationalRailSelection.ts` | Search, nearby, resolve, line and direction for `mode=national-rail`, as pure functions; no Firestore; airport and ferry marks by station code; "Also here" TfL modes (never bus). Stations only TfL's own trains call at (`onlyTflModes`: companies all `XR`/`LO`/`LT`, TfL has each mode at the station) are left out of picking a station, of destination search and of suggestions (since 2027-01-01, as rail boards leave TfL's trains out); `tflOnly` not sent until the app's card is fixed (CONTRACT §3.2a, 2026-12-31). |
 | `../railStationService.ts` | In-memory station index (filled by DataCacheService); nearby 30 miles, 50 at most (owner, 2026-12-21; was 20); the compact `rail-index` rows, leaving out the TfL-only stations the controller's memo names (`RailIndexTwins.tflOnly`). |
 | `../railStationBuilder.ts` | Builds station docs from `stations.json`: one doc per CRS code, other NaPTAN entries as `memberIds` (Clapham Junction has five). |
 | `../railBannerService.ts` | The banner's served values: defaults, env overrides, the live Firestore document from the admin page, validation (every edit needs a reason). Shown to everyone on every visit until April 2027 (owner, 2026-12-21), not a one-time card. |

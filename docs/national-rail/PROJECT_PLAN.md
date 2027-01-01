@@ -1766,6 +1766,25 @@ version floor or `isRailId`, and no rail text reaches a TfL-only account.
   Hackney (29 of the 50 nearest are Overground only) the list fell to 21; now
   they are left out first and the list stays at 50. Docs that still said
   nearby shows 20 corrected to 50 (the code's default since 2026-12-21).
+- **Tube trains too (later 2026-12-31, after Gunnersbury showed on
+  production):** District and Bakerloo trains on Network Rail track are in the
+  timetable as company `LT`, which the rule took for a train company, so 10
+  stations whose trains are all Overground and Tube stayed listed: Gunnersbury,
+  Kew Gardens, Queens Park, Kensal Green, Willesden Junction, Harlesden,
+  Stonebridge Park, North Wembley, South Kenton, Kenton. `LT` is now TfL's
+  (mode `tube`, also in `hasOwnRailCompany`, so no "National Rail at" pairing
+  for them either). The Tube is not on the station's TfL twin (the `910G`
+  rail stop) but on a separate stop with the same `icsCode`, so the rule looks
+  there (`twinGroupModes`, remembered per TfL stops build).
+  `DataCacheService.stationsInGroup` was tried first and did nothing: it goes
+  by each stop's own id first. `tflOnlyOf` never sends `tube` (the app's card
+  names the two rail lines only). Staging: station list 2,526 to 2,516, exactly
+  those 10, no other row changed; Richmond, Wimbledon, Harrow & Wealdstone,
+  Wembley Central, Upminster, Stratford and Paddington unchanged; Tube and
+  Overground search and the TfL Gunnersbury board normal. Tests: "twin
+  pairing…" (Gunnersbury, Richmond) and "TfL only: Tube trains on Network Rail
+  track…" (both fail on the old code). Backup of the two files on the server:
+  `/tmp/tubeonly-bak`.
 - **Tests:** `nationalRail.test.ts` "TfL only: …" (rule, both lines, unknown
   companies, no twin, search, nearby and its limit, destinations, the station list),
   "rail index endpoint: stations only TfL trains call at are left out" (the
@@ -1780,3 +1799,116 @@ version floor or `isRailId`, and no rail text reaches a TfL-only account.
   TfL, and neither the Syncer nor the website reads them. A station picked
   before (the app's three recent stations, kept on the phone) can still be
   tapped from recents; only staging testers have rail recents.
+
+### 2027-01-01: National Rail boards show National Rail trains only (staging)
+
+- **Decision (owner):** "for national rails we are blocking users in the
+  selection flow to only select national rail lines and not tfl overlapping
+  lines so then should we also block when fetching departures". Yes: rail
+  boards leave out TfL's own trains, `LO` (Overground), `XR` (Elizabeth line)
+  and `LT` (Tube on Network Rail track), and buses replacing them, in the
+  backend and the Syncer alike. Full write-up: `OPERATIONS.md`, "TfL trains on
+  rail boards"; contract: `CONTRACT.md` §4.1.
+- **Audit first (the owner's worry: "the station code might be shared, user A
+  wants TfL Elizabeth and user B wants National Rail"):** staging, 31 December
+  exports. All 2,651 rail ids start `9100`; none of 20,362 TfL station records
+  has an id, NaPTAN id, station NaPTAN or hub code starting `9100`; no rail id
+  or CRS equals a TfL id. TfL ids are `490…`/`4900…` (bus), `940G` (Tube, DLR),
+  `910G` (Overground, Elizabeth line). Backend, Syncer and app all test for
+  `9100`; push topics are `Station_<id>`. Ten TfL ids serve more than one TfL
+  mode (`910GSTFD`, `910GLIVST`...): TfL's own sharing, split by line as
+  always, untouched. The overlap is the platform, not the id: 56 rail
+  stations list TfL trains next to another company's, 95 list only TfL's.
+- **Code:**
+  - one list of codes per repo: backend `tflRunTrains.ts`, Syncer
+    `TflRunTrains.java`;
+  - boards: both transforms drop the services; `lineHint` is no longer set
+    (kept in the types: apps read it, as absent); golden file `pad.expected.json`
+    lost its Elizabeth line train and nothing else, copied to the Syncer;
+  - fetching: busy and quiet still judged on every row; a full board with a
+    TfL train takes the busy path (plain board plus stop lookups), so a shared
+    station keeps two hours of its own trains; stop lookups skip TfL trains
+    (backend `bare()`, Syncer `RailStops.nextToAsk`);
+  - destinations: `railTimetable.ts` adds a TfL journey's company but no
+    destination; a divide or join with a TfL train counts as matched (the
+    build's 90% check) and adds nothing;
+  - company lists sent to the app (`/stations/operators`, search rows,
+    suggestions) leave TfL's own out; the stored record keeps them for the
+    TfL-only rule; `hasOwnRailCompany` now uses the shared list;
+  - destination search (`from=`) leaves out TfL-only stations too (they were
+    kept because a rail board elsewhere showed their trains; none does now).
+- **Tests:** backend `nationalRail.test.ts`: "transform: TfL's own trains, and
+  buses replacing them, are left off…", "rail board: a full board shared with
+  TfL gets the longer list, and no stops are asked for TfL trains" (one
+  lookup, at offset 110 for GWR's 09:20, none at 105 for the Elizabeth line's
+  09:15; a board without TfL trains is still one call), the operators route
+  (Paddington `GW`, `HX`), updated: Elizabeth line transform, companies
+  passed through, destinations in the two TfL-only tests and the
+  fifty-"Park" limit test. `railTimetable.test.ts`: "TfL's own trains: their
+  company is kept, their destinations are not", the codes test; the join
+  sample's placeholder company `LO` became `LE`, and `railSchedule.test.ts`'s
+  platform sample `XR` became `HX` (both tested something else). Syncer:
+  `leavesOffTflsOwnTrainsAndTheBusesReplacingThem`,
+  `tflsOwnCodesAreTheOvergroundTheElizabethLineAndTheTube`,
+  `aFullBoardSharedWithTflGetsTheLongerListAndItsOwnTrainsStops` (fails on the
+  old code: one call), `noStopsAreLookedUpForTflsOwnTrains`,
+  `aBoardWithoutTflTrainsCostsWhatItDid`. Full suites: backend `npm test`
+  passes, Syncer 291 tests pass.
+- **Staging (1 January, 19:35 to 19:50):** backend dist files (backup
+  `/tmp/bak-20270101-notfl`), Syncer jar (backup in the same folder),
+  timetable rebuilt and loaded: 151 destination records written, all
+  removals (Paddington 140 to 115, Clapham Junction 336 to 303), no company
+  list changed. Rail boards at Abbey Wood, Ealing Broadway, Clapham Junction,
+  Farringdon, Stratford, Liverpool Street, Richmond, Wimbledon, Harrow &
+  Wealdstone, Paddington, Elephant & Castle, Shenfield, Watford Junction and
+  King's Cross: no `LO`, `XR` or `LT` row, no hint. Abbey Wood 16 rows (SE 8,
+  TL 8) to 21:37. Paddington showed Heathrow Express only and Ealing Broadway
+  nothing: National Rail itself listed no GWR trains there (engineering work
+  out of Paddington, notice on both boards). TfL boards at Stratford,
+  Liverpool Street, Abbey Wood, Ealing Broadway, Clapham Junction, Richmond,
+  King's Cross, Paddington (Tube) and Stratford DLR full as before. Company
+  lists, search rows, destination search, suggestions and the website's
+  `/web/rail/` boards checked. Syncer cycles with 0 failures; no backend
+  errors.
+- **Production (owner):** backend, then Syncer, then `ops/rail-timetable.sh
+  prod` (the same data file, 151 writes). No app change.
+
+### 2027-01-01: review of the National Rail trains only change (PR #219, Syncer #98)
+
+- **Quiet boards shared with TfL** (P3, fixed): a board with fewer than ten
+  rows fills up from the two hours after; the room was counted with TfL's
+  trains and TfL's later trains could take it (Ealing Broadway late in the
+  evening: six Elizabeth line and two GWR trains left room for two, and two
+  Elizabeth line trains took it). Backend `addLater` and Syncer `withLater`
+  now count only the board's own trains and skip TfL's. Tests: backend "rail
+  board: a quiet board shared with TfL fills up with its own trains…", Syncer
+  `aQuietBoardSharedWithTflFillsUpWithItsOwnTrainsNotTfls` (both fail on the
+  old code).
+- **Longer list failing on a shared board** (P3, pinned): it takes the busy
+  board's path, so it is skipped, then published said to be short
+  (`trimmed`). Tests: backend "…whose longer list fails says it is short",
+  Syncer `aFullBoardSharedWithTflWhoseFullListFailsIsNotPublishedShort`.
+- **"Two hours of its own trains"** (P2, wording fixed): the plain board is
+  40 rows, TfL's among them, so at a big shared station at the peak it
+  covers less than two hours, as every busy board. Comments and CONTRACT §4.1,
+  OPERATIONS corrected. Raising it (LDBWS allows 150) is left to the owner:
+  the backend looks up stops for every ten rows without them, so more rows
+  cost calls.
+- **Suggestions before the timetable load** (fixed): `top` in
+  `/stations/reach` now leaves out stations only TfL trains call at, as
+  destination search does, so the order of the production steps no longer
+  matters for what the app offers. `to` still lists them until
+  `ops/rail-timetable.sh prod`; search already leaves them out. Test:
+  "suggestions: a station only TfL's own trains call at is not suggested".
+- **The Tube counted twice in ranking** (P3, pre-existing, fixed): `LT` among
+  the companies and the Tube roundel both counted in `junctionSize`
+  (Richmond, Harrow & Wealdstone). `LT` is dropped where the roundel counts.
+  Test in "suggestions: junction size…".
+- **Counts in the docs** (rechecked on the 2026-12-22 timetable): 56 stations
+  have TfL trains and another company's: 35 Overground, 23 Elizabeth line,
+  5 Tube (Richmond, Harrow & Wealdstone, Wembley Central, Elephant & Castle,
+  Upminster; not Wimbledon, where National Rail lists only South Western and
+  Thameslink); 55 have the Overground or the Elizabeth line plus another
+  company (the older "65" was out of date); 95 stations only TfL trains call
+  at, every one with its TfL twin (the 10 with the Tube at the twin's TfL
+  station); station list 2,516.

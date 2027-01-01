@@ -120,12 +120,13 @@ Endpoints are in CONTRACT §3; code is `src/services/nationalRailSelection.ts`,
   marks; no line dot (owner).
 - **Twin stations:** `railInterchange.ts` pairs a rail station with TfL stops
   within `RAIL_TWIN_RADIUS_M` (500 m, cap 700) that share its name, for
-  roundels and banner cards. Stations where only London Overground or
-  Elizabeth line trains stop are left out of banner pairing.
-- **Stations only TfL's own trains call at (2026-12-31, owner):** 85 stations
-  whose companies are all Elizabeth line and/or Overground (Hackney Central,
-  Bond Street, Whitechapel...) are hidden from rail search, nearby and the
-  station list, kept as destinations, and found under their TfL mode;
+  roundels and banner cards. Stations where only London Overground,
+  Elizabeth line or London Underground trains stop are left out of banner
+  pairing (`hasOwnRailCompany`).
+- **Stations only TfL's own trains call at (2026-12-31, owner):** 95 stations
+  whose companies are all Elizabeth line, Overground and/or London Underground
+  (Hackney Central, Bond Street, Whitechapel, Gunnersbury...) are hidden from rail search, nearby and the
+  station list, and since 2027-01-01 from destinations too, and found under their TfL mode;
   `tflOnly` is not sent, because the app's card opens out of sight. They come
   back with the card in the next app release. CONTRACT §3.2a, OPERATIONS
   "Stations only TfL trains call at".
@@ -156,6 +157,15 @@ Endpoints are in CONTRACT §3; code is `src/services/nationalRailSelection.ts`,
   update (served threshold). The home status card is worked out on the phone
   from the user's own boards (`RailNetwork.kt`). No network-wide incident feed
   (needs a separate National Rail subscription, owner).
+- **National Rail trains only (2027-01-01, owner):** TfL's own trains in
+  National Rail's feed (`LO` Overground, `XR` Elizabeth line, `LT` Tube on
+  Network Rail track) and buses replacing them are left off rail boards, in
+  both transforms (codes: backend `tflRunTrains.ts`, Syncer
+  `TflRunTrains.java`, in lockstep). A full board holding them also gets the
+  plain board (40 rows, TfL's among them: two hours at Abbey Wood, less at a
+  big station at the peak); a quiet board fills up with its own trains only;
+  no stop lookups for them. TfL boards are not touched: rail and TfL never share a
+  station id (audited). CONTRACT §4.1, OPERATIONS "TfL trains on rail boards".
 - **No Firestore** anywhere on the live path.
 
 ### 3.4 Companies and destinations of each station (the timetable)
@@ -174,6 +184,9 @@ Endpoints are in CONTRACT §3; code is `src/services/nationalRailSelection.ts`,
   No per-request Firestore read or National Rail call.
 - **"No direct trains"** is said only until the timetable's `tt.until` (the
   next timetable change); after it the app hints.
+- **TfL's own trains** add their company (the TfL-only rule reads it) but no
+  destination (since 2027-01-01); the company lists the app is sent leave
+  them out (`withoutTflRun`).
 - **Removed (owner, 2026-12-31):** learning from live boards (the round,
   the sweeps, the looks either side of now, `RAIL_LEARNING`, the
   staging-to-production copy, the Darwin two-day import). It cost over
