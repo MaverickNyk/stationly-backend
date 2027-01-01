@@ -39,6 +39,22 @@ decisions behind it. Exact shapes are in `docs/national-rail/CONTRACT.md`.
   byte into the Syncer's test resources). **Change a rule in both, regenerate
   the expected files, in one change.**
 - **Decision:** pure; the board's own `generatedAt` is the only "now".
+- **National Rail trains only (owner, 2027-01-01):** services run by TfL
+  (`LO`, `XR`, `LT`, `tflRunTrains.ts`), buses replacing them too, are left
+  out; they are on TfL's own boards. No `lineHint` is set any more.
+  CONTRACT §4.1.
+
+### `tflRunTrains.ts`: TfL's own trains
+- **What:** the codes (`LO` Overground, `XR` Elizabeth line, `LT` London
+  Underground on Network Rail track), `isTflRun` and `withoutTflRun`.
+- **Used by:** the transform (boards), `railBoardService.ts` (a full board
+  holding them gets the plain board; no stop lookups for them),
+  `railTimetable.ts` (no destinations from them), the controller and
+  `nationalRailSelection.ts` (company lists sent without them;
+  `hasOwnRailCompany`). The stored companies keep them, for
+  `onlyTflModes`.
+- **Lockstep:** the Syncer's `TflRunTrains.java` has the same codes. Change
+  both, with the golden files.
 
 ### `railBoardService.ts`: boards for the API
 - **What:** `/stations/predictions/9100…` and the stream's warm-up. Tiers:
@@ -46,6 +62,9 @@ decisions behind it. Exact shapes are in `docs/national-rail/CONTRACT.md`.
   `getOrFetch` (a crowd costs one call), else 503.
 - **Why the longer age (150 s):** the Syncer resends an unchanged board every
   4 cycles, and the board carries its own `lut` so the app labels it honestly.
+- **Shared with TfL:** a full board (ten rows) with any TfL train takes the
+  busy path (plain board, stop lookups), because the transform leaves those
+  rows out and ten could be five. Busy and quiet are still judged on every row.
 - **429s:** a refusal naming the gateway's spike arrest is retried once after
   2 to 3 s (it refuses every consumer at once at busy moments, staging
   2026-12-23). Any other 429 is not retried. Syncer twin:
@@ -142,6 +161,11 @@ decisions behind it. Exact shapes are in `docs/national-rail/CONTRACT.md`.
   second platform). Places with passengers that are not ours are listed
   (`unmatched`) for the build's station check, which leaves out
   `src/data/nationalRail/notNationalRail.json`.
+- **TfL's own trains (2027-01-01):** an `LO`, `XR` or `LT` journey adds its
+  company (the TfL-only rule needs it) but no destination, since rail boards
+  do not show it; a divide or join with one counts as matched and adds
+  nothing. On the 2026-12-22 timetable that removed 151 stations' worth of
+  destinations (Paddington 140 to 115), and no company.
 
 ### `railTimetableReminder.ts`: when to load the next timetable
 - **What:** production's backend emails support 21 days before the

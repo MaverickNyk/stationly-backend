@@ -21,6 +21,7 @@ import { RailStationService } from '../railStationService';
 import { transformBoard, ahead, minutesAhead, parseInstant, clockToEpoch, LdbwsBoard, LdbwsService } from './nationalRailTransform';
 import { StationPredictionResponse } from '../../models';
 import { RailSwitch, RailSwitchedOffError } from './railSwitch';
+import { isTflRun } from './tflRunTrains';
 
 export class RailUnavailableError extends Error {
     /**
@@ -133,6 +134,14 @@ export class RailBoardService {
      *    next few trains and then nothing.
      *  - **Quiet** (fewer than ten): the two hours after, until there are ten, so
      *    a board at 1 am shows the first trains of the day.
+     *  - **Shared with TfL** (ten, some of them TfL's own: Abbey Wood, Ealing
+     *    Broadway): the plain board and the stops too, as busy. The board shows
+     *    National Rail trains only (tflRunTrains.ts), so its ten were as few as
+     *    five; with the plain board it still shows two hours of them.
+     *
+     * Busy and quiet are judged on every train LDBWS sends, TfL's included: they
+     * say how much of the two hours the answer covers, which is what decides
+     * whether more has to be asked for. Only the transform leaves TfL's out.
      *
      * Only the first call has to work; a board is never lost to an extra one.
      */
@@ -180,7 +189,7 @@ export class RailBoardService {
                 const later = await extra(withStops(FURTHEST_MIN));
                 if (later) addLater(board, later);
             }
-        } else if (isBusy(board, ROWS)) {
+        } else if (isBusy(board, ROWS) || hasTflRun(board)) {
             const plain = await extra(call('GetDepartureBoard', 'numRows=40'));
             // Its first ten trains alone, said to be so: published as the whole
             // board they wiped every later train from the cache and the apps
@@ -195,7 +204,8 @@ export class RailBoardService {
                 // minutes away, where a "calling at" board misses them (measured
                 // 2026-12-22). Chained, as many calls leave only the far end
                 // bare, which the next fetch reaches. A failed call ends it.
-                const bare = () => services(board).filter(s => s.serviceID && !hasStops(s));
+                // TfL's own trains are left off the board: no call is spent on their stops.
+                const bare = () => services(board).filter(s => s.serviceID && !hasStops(s) && !isTflRun(s.operatorCode));
                 const asked = new Set<string>();
                 const most = Math.ceil(bare().length / ROWS);
                 for (let i = 0; i < most; i++) {
@@ -244,6 +254,8 @@ const FURTHEST_MIN = 119;
 /** Trains, buses and ferries, as the transform and the Syncer's RailStops.services count them (PR #208 review: Ryde, Gourock). */
 const services = (b: LdbwsBoard): LdbwsService[] => [...(b.trainServices ?? []), ...(b.busServices ?? []), ...(b.ferryServices ?? [])];
 const hasStops = (s: LdbwsService): boolean => (s.subsequentCallingPoints ?? []).length > 0;
+/** Whether any train, bus or ferry on [b] is one of TfL's own (tflRunTrains.ts). The Syncer's `TflRunTrains.any`. */
+export const hasTflRun = (b: LdbwsBoard): boolean => services(b).some(s => isTflRun(s.operatorCode));
 
 /**
  * `board`'s trains that came without stops take theirs from `answers`, by

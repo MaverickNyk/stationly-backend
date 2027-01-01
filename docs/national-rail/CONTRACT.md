@@ -100,12 +100,14 @@ Same option shape as TfL search:
   in `nationalRailSelection.ts`: a name is not enough, Birmingham
   International and Rhoose say no "airport"). A client draws only the marks it
   knows and ignores the rest.
-- `operators` (2026-12-25): the train companies ever seen calling here (kept
-  for good since 2026-12-30, was 35 days), codes sorted, from each worker's
-  memory of `railStationOperators`
-  (the whole collection read every 3 hours while the rail switch is on, plus
-  what the worker has seen since). Never a read or a National Rail call per
-  result. Empty for a station never seen; a client then shows no line.
+- `operators` (2026-12-25): the train companies that call here, codes
+  sorted, from each worker's copy of `railStationOperators` in memory (Network
+  Rail's full timetable since 2026-12-31). Never a read or a National Rail call
+  per result. Empty for a station with no trains; a client then shows no line.
+  **Since 2027-01-01 TfL's own companies are left out** (`LO` Overground, `XR`
+  Elizabeth line, `LT` Underground; §4.1): the board shows none of their
+  trains, and their roundels are already in `alsoHere`. The stored record keeps
+  them, because §3.2a reads them.
 - `from=9100…` (2026-12-25, "Where are you going?"): with a search and no
   lat/lon, distances are measured from that rail station instead of the
   person, so equal matches come nearest-the-origin first and each result
@@ -120,11 +122,16 @@ Same option shape as TfL search:
 ### 3.2a Stations only TfL's own trains call at (2026-12-31, owner)
 
 **Rule.** A station is left to TfL when every company in its
-`railStationOperators` record is one of TfL's own, `XR` (Elizabeth line) or
-`LO` (Overground), and its own TfL twins (`tflTwinIds`) have each of those
-modes (`NationalRailSelection.onlyTflModes`). Any other company's train,
-however rare, keeps it a rail station. So does a station whose companies are
-not known yet (no timetable loaded) or with no TfL twin in that mode.
+`railStationOperators` record is one of TfL's own, `XR` (Elizabeth line), `LO`
+(Overground) or `LT` (Underground: the Bakerloo line to Harrow & Wealdstone,
+the District line to Richmond and Wimbledon), and its TfL twins
+(`tflTwinIds`) have each of those modes (`NationalRailSelection.onlyTflModes`).
+The Tube is looked for at the twins' whole TfL station, by TfL's station code
+(`icsCode`): Gunnersbury's rail stop has the Overground, its Tube stop the
+District line. Any other company's train, however rare, keeps it a rail
+station. So does a station whose companies are not known yet (no timetable
+loaded) or with no TfL twin in that mode. 95 stations today (85 Elizabeth line
+or Overground only, 10 more with the Tube).
 
 **Now (the app in review cannot change): hidden.** These stations are:
 - left out of picking a station: `/stations/search?mode=national-rail` with a
@@ -132,9 +139,11 @@ not known yet (no timetable loaded) or with no TfL twin in that mode.
   before their limit of 50, so the list stays full (around Hackney 29 of the
   50 nearest are Overground only; "park" and "road" match dozens of them);
 - left out of `/stations/rail-index` (§3.8), so of the banner's "near you";
-- kept as destinations: a search with `from=9100…` ("Where are you going?")
-  still returns them, because a rail board elsewhere shows their trains
-  (Walthamstow Central from Liverpool Street);
+- left out of destinations too, since 2027-01-01: a search with `from=9100…`
+  ("Where are you going?") no longer returns them, because rail boards no
+  longer show TfL's trains (§4.1), so no train on one calls there. (Before,
+  Walthamstow Central from Liverpool Street was an Overground train on the
+  rail board.) The reach record (§3.7) has none of them either;
 - still served everywhere else by id (resolve, boards, the website), and
   still found under their TfL mode (Overground, Elizabeth line).
 
@@ -189,13 +198,17 @@ Every train company that serves the station, as codes, for its "Companies"
 choice in station settings: not only those on its board right now.
 
 ```json
-{ "id": "9100EUSTON", "operators": ["LF", "LM", "LO", "VT"] }
+{ "id": "9100EUSTON", "operators": ["LF", "LM", "VT"] }
 ```
 
 - From Network Rail's full timetable (since 2026-12-31; learned from live
   boards before): every company whose trains pick up or set down here
   (`RailStationOperators`, read from memory, no National Rail call). Sorted;
   empty for a station with no trains in the timetable.
+- Without TfL's own (`LO`, `XR`, `LT`) since 2027-01-01 (§4.1): their trains
+  are not on the board, so "Trains to show" would offer a company whose
+  trains never come. Euston's Overground (the Watford DC line) is on its
+  Overground board.
 - `id` is the station's own id, whichever of its ids was asked for.
 - 400 for an id that is not `9100…`, 503 with the rail switch off or the
   station index still loading, 404 for an unknown station.
@@ -210,14 +223,19 @@ settings. From the timetable, as operators are, not the board of the moment.
 { "id": "9100STPADOM", "crs": "STP", "to": ["9100BDFORDM", "9100FRNDNLT", "…"],
   "top": [{ "id": "9100FRNDNLT", "name": "Farringdon", "weight": 1, "crs": "ZFD",
             "distance": "1.0 mi", "distanceMeters": 1590,
-            "alsoHere": ["elizabeth-line", "tube"], "badges": [], "operators": ["TL", "XR"] }, "…"],
+            "alsoHere": ["elizabeth-line", "tube"], "badges": [], "operators": ["TL"] }, "…"],
   "weights": { "9100FRNDNLT": 1, "9100BDFORDM": 0.42, "…": 0 },
   "confident": true, "coverage": 1 }
 ```
 
 - `to`: every station a train boarded here can be left at, through a divide
   or join too, in four ordinary weeks of Network Rail's full timetable
-  (since 2026-12-31; learned from live boards before), sorted.
+  (since 2026-12-31; learned from live boards before), sorted. National Rail
+  trains only since 2027-01-01: a journey by one of TfL's own (`LO`, `XR`,
+  `LT`) adds no destination (`railTimetable.ts`), because the board would show
+  no train to it (§4.1). Paddington lost 25 places only the Elizabeth line
+  reaches, Clapham Junction 33 only the Overground reaches. Each suggestion's
+  `operators` leaves TfL's own out, as §3.2.
 - `top` (reworked 2026-12-25 after a product and design review; owner: "show
   the popular big junction ones first, be smart about it"): up to 20
   suggestions, best first. The pool is the 30 places the most trains go, each
@@ -286,6 +304,39 @@ none are left out for that reason.
 
 ## 4. Departures payload (`StationPredictions`, all three delivery paths)
 
+### 4.1 National Rail trains only (2027-01-01, owner)
+
+A rail board (`9100…`) shows no train run by TfL: `LO` (London Overground),
+`XR` (Elizabeth line) or `LT` (London Underground on Network Rail track), nor
+a bus replacing one. National Rail's feed lists them at 56 stations that share
+a platform with them (Abbey Wood, Clapham Junction, Ealing Broadway,
+Farringdon, Richmond, Wimbledon, Harrow & Wealdstone…). They have their own
+modes in Stationly, on TfL's boards at TfL's own ids (`910G…`, `940G…`), so a
+rail board listing them said the same trains twice and differently.
+
+- **Where:** both transforms, in lockstep: backend
+  `nationalRailTransform.ts` and Syncer `NationalRailBoardTransform`, with the
+  codes in one place each (`tflRunTrains.ts`, `TflRunTrains.java`). The golden
+  files (§7) hold both to it.
+- **TfL boards are not touched.** Rail and TfL never share a station id
+  (audited 2027-01-01: no TfL id starts `9100`, none of the 2,651 rail ids is a
+  TfL id); TfL boards come from TfL's feed on the Syncer's TfL path, which this
+  rule is not on. A person with the Elizabeth line board and another with the
+  National Rail board at Stratford each get their own.
+- **Fetching:** busy and quiet are still judged on every row the feed sends,
+  TfL's included, because they say how much of the two hours one answer
+  covers. A full board (ten rows) holding any TfL train also gets the plain
+  board, as a busy one does, so a shared station still shows two hours of its
+  own trains (Abbey Wood's ten were five). No stops are looked up for a TfL
+  train. A board without TfL trains costs what it did.
+- **Empty boards:** at Ealing Broadway most trains are the Elizabeth line's;
+  when none of the rest runs (late evening, engineering work) the board is
+  empty, with National Rail's notices, as any empty board, and checked as one
+  (every 30 minutes at most, OPERATIONS.md).
+- `lineHint` is no longer sent (it marked `XR` and `LO` trains).
+- Setup follows: §3.2 and §3.6 leave the companies out, §3.7 the
+  destinations, §3.2a the TfL-only stations as destinations.
+
 ```
 lines["national-rail"].dirs["all"].preds = [PredictionItem…]   chronological by std
 messages = [{ "text": "…", "severity": "info" }]               station messages, NR only
@@ -336,7 +387,7 @@ New fields (all optional, omitted when empty):
 | `serviceType` | `train` \| `bus` \| `ferry` | omitted for `train` |
 | `callsAt` | string[] | ids of every later calling point, all portions, never the board station. A stop the train no longer makes is left out; a WHOLLY cancelled train keeps its stops, so it shows as cancelled on the boards it was meant for and no others |
 | `destinations` | `[{id,name}]` | only when a train splits to more than one destination |
-| `lineHint` | `elizabeth-line` \| `overground` | operator `XR` / `LO` |
+| `lineHint` | `elizabeth-line` \| `overground` | not sent since 2027-01-01 (§4.1): it marked operator `XR` / `LO`, whose trains are no longer on rail boards. Apps still read it, as absent |
 | `circular` | true | `isCircularRoute` |
 | `serviceId` | string | Darwin service id, for the train sheet |
 | `stops` | `[{name,id,st,et?,at?,cancelled?}]` | every later stop in order, as Darwin gave it: `st` timetabled `HH:mm`, `et` the live word or time. Clock strings, only ever shown. For EVERY train since 2026-12-17: a busy board fetches the later trains' details (Syncer `RailStops`) |
@@ -449,3 +500,8 @@ floor, whatever the flags; no `X-Stationly-Client`, no rail).
 (lite.realtime.nationalrail.co.uk/openldbws, schema 2021-11-01), not recorded.
 Replace with a recorded board when a key exists and keep the constructed ones
 for the edge cases a recording may not contain.
+
+`pad-board.json` holds an Elizabeth line train between two GWR ones:
+`pad.expected.json` has the two GWR trains only (§4.1, since 2027-01-01). After
+changing a rule, regenerate with `make-expected.ts` and copy the folder to the
+Syncer's `src/test/resources/nationalrail/`, as its README says.

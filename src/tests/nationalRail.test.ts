@@ -184,6 +184,44 @@ test('twin pairing: only stations with a company other than TfL\'s own (2026-12-
     assert.strictEqual(hasOwnRailCompany([]), false, 'not known yet: left out');
     assert.strictEqual(hasOwnRailCompany(['GW', 'XR']), true, 'Paddington');
     assert.strictEqual(hasOwnRailCompany(['lo', 'SN']), true);
+    // Tube trains on Network Rail track are TfL's too (owner, 2026-12-31).
+    assert.strictEqual(hasOwnRailCompany(['LO', 'LT']), false, 'Gunnersbury: Overground and District line');
+    assert.strictEqual(hasOwnRailCompany(['LO', 'LT', 'SW']), true, 'Richmond: South Western Railway too');
+});
+
+test('TfL only: Tube trains on Network Rail track count as TfL\'s, found at the whole TfL station (2026-12-31)', () => {
+    // TfL's rail stop holds the Overground; the District line is its own stop in the same TfL station.
+    const tm = (id: string) => (id === '910GGNRSBRY' || id === '910GRICHMND' ? ['overground'] : []);
+    const group = (id: string) => (id === '910GGNRSBRY' || id === '910GRICHMND' ? ['overground', 'tube'] : []);
+    const gunnersbury = station({ id: '9100GNRSBRY', crs: 'GUN', shortName: 'Gunnersbury', tflTwinIds: ['910GGNRSBRY'] });
+    const richmond = station({ id: '9100RICHMND', crs: 'RMD', shortName: 'Richmond', tflTwinIds: ['910GRICHMND'] });
+    assert.deepStrictEqual(NationalRailSelection.onlyTflModes(gunnersbury, ['LO', 'LT'], tm, group), ['overground', 'tube']);
+    assert.deepStrictEqual(NationalRailSelection.onlyTflModes(gunnersbury, ['lt', 'lo'], tm, group), ['overground', 'tube'], 'codes in any case');
+    assert.strictEqual(NationalRailSelection.onlyTflModes(gunnersbury, ['LO', 'LT'], tm), null, 'the rail stop alone has no Tube: kept');
+    assert.strictEqual(NationalRailSelection.onlyTflModes(richmond, ['LO', 'LT', 'SW'], tm, group), null, 'another company calls');
+    const lonely = station({ id: '9100LONELY', crs: 'LNY', shortName: 'Lonely', tflTwinIds: [] });
+    assert.strictEqual(NationalRailSelection.onlyTflModes(lonely, ['LT'], tm, group), null, 'no TfL station to switch to');
+    // The app's card names the Elizabeth line or the Overground only: never sent for the Tube.
+    assert.strictEqual(NationalRailSelection.tflOnlyOf(station({ id: '9100X', crs: 'XXX', shortName: 'Tube only', tflTwinIds: ['910GGNRSBRY'] }), ['LT'], group), null);
+    assert.strictEqual(NationalRailSelection.tflOnlyOf(gunnersbury, ['LO'], tm), 'overground', 'Overground only: unchanged');
+    // Picking a station, nearby and destinations leave Gunnersbury out; Richmond stays.
+    RailStationService.replaceAll([...FIXTURE, { ...gunnersbury, lat: 51.4918, lon: -0.2754 }, { ...richmond, lat: 51.4633, lon: -0.3013 }]);
+    try {
+        const ops = (id: string) => (id === '9100GNRSBRY' ? ['LO', 'LT'] : id === '9100RICHMND' ? ['LO', 'LT', 'SW'] : id === '9100PADTON' ? ['GW', 'XR'] : []);
+        const extras = { operatorsOf: ops, groupModes: group };
+        const ids = (q: Record<string, unknown>) => NationalRailSelection.search(q, tm, extras).map(o => o.id);
+        assert.ok(!ids({ searchKey: 'Gunnersbury' }).includes('9100GNRSBRY'), 'search: left to its TfL boards');
+        assert.ok(!ids({ lat: 51.4918, lon: -0.2754 }).includes('9100GNRSBRY'), 'nearby: left out');
+        assert.ok(ids({ lat: 51.4918, lon: -0.2754 }).includes('9100RICHMND'), 'nearby: Richmond stays');
+        assert.ok(ids({ searchKey: 'Richmond' }).includes('9100RICHMND'), 'search: Richmond stays');
+        // No rail board shows a TfL train since 2027-01-01, so none would call there.
+        assert.ok(!ids({ searchKey: 'Gunnersbury', from: '9100PADTON' }).includes('9100GNRSBRY'), 'no longer a destination');
+        assert.ok(ids({ searchKey: 'Richmond', from: '9100PADTON' }).includes('9100RICHMND'), 'Richmond is still a destination');
+        assert.ok(NationalRailSelection.search({ searchKey: 'Gunnersbury' }, tm, { operatorsOf: ops }).some(o => o.id === '9100GNRSBRY'),
+            'no whole-station modes given: kept, as before');
+    } finally {
+        RailStationService.replaceAll(FIXTURE);
+    }
 });
 
 test('TfL only: a station whose only trains are one TfL company is left to its TfL board (2026-12-31)', () => {
@@ -215,7 +253,7 @@ test('TfL only: a station whose only trains are one TfL company is left to its T
     const pick = NationalRailSelection.search({ searchKey: 'Hackney' }, tmAll, extras).map(o => o.id);
     assert.ok(!pick.includes('9100HACKNYC'), 'Overground only: picked under Overground, not here');
     const dest = NationalRailSelection.search({ searchKey: 'Hackney', from: '9100PADTON' }, tmAll, extras).map(o => o.id);
-    assert.ok(dest.includes('9100HACKNYC'), 'still a destination');
+    assert.ok(!dest.includes('9100HACKNYC'), 'nor a destination: no train on a rail board calls there (2027-01-01)');
     const near = NationalRailSelection.search({ lat: 51.547, lon: -0.056 }, tmAll, extras).map(o => o.id);
     assert.ok(!near.includes('9100HACKNYC'), 'nor nearby');
     // Left out before the limit: with room for one, the nearest rail station fills it.
@@ -241,8 +279,9 @@ test('TfL only: a station whose only trains are one TfL company is left to its T
     const parkOps = (id: string) => (id.startsWith('9100PARK') ? ['LO'] : id === '9100RAILPK' ? ['GN'] : []);
     const found = NationalRailSelection.search({ searchKey: 'park', lat: 51.547, lon: -0.056 }, parkModes, { operatorsOf: parkOps }).map(o => o.id);
     assert.deepStrictEqual(found, ['9100RAILPK'], 'the rail station, though fifty hidden ones are nearer');
-    const asDest = NationalRailSelection.search({ searchKey: 'park', from: '9100PADTON' }, parkModes, { operatorsOf: parkOps });
-    assert.strictEqual(asDest.length, NationalRailSelection.SEARCH_LIMIT, 'destinations: all kept, still at most 50');
+    // Destinations too, since 2027-01-01: no train on a rail board calls at the fifty.
+    const asDest = NationalRailSelection.search({ searchKey: 'park', from: '9100PADTON' }, parkModes, { operatorsOf: parkOps }).map(o => o.id);
+    assert.deepStrictEqual(asDest, ['9100RAILPK'], 'destinations: the rail station, the fifty left out before the limit');
     RailStationService.replaceAll([...FIXTURE, { ...hackney, lat: 51.547, lon: -0.056 }]);
     // The station list leaves them out when the pairs say so, and is rebuilt when that changes.
     const plain = RailStationService.index({ key: 'a', of: () => undefined });
@@ -601,7 +640,7 @@ test('selection: search option shape (CONTRACT §3.2), "Also here" from twins, b
     assert.strictEqual(NationalRailSelection.toOption(FIXTURE[6], twinModes).tflOnly, 'elizabeth-line', 'the row still says why');
 });
 
-test('selection: airport and ferry marks by station code, companies passed through (2026-12-25)', () => {
+test('selection: airport and ferry marks by station code, companies passed through without TfL\'s own (2026-12-25, 2027-01-01)', () => {
     RailStationService.replaceAll(FIXTURE);
     const st = (crs: string) => ({ crs } as any);
     assert.deepStrictEqual(NationalRailSelection.badges(st('GTW')), ['airport']);
@@ -614,7 +653,7 @@ test('selection: airport and ferry marks by station code, companies passed throu
         operatorsOf: id => id === '9100PADTON' ? ['GW', 'HX', 'XR'] : [],
         modesNear: st => st.id === '9100PADTON' ? ['tube', 'bus'] : [],
     });
-    assert.deepStrictEqual(pad.operators, ['GW', 'HX', 'XR']);
+    assert.deepStrictEqual(pad.operators, ['GW', 'HX'], 'the Elizabeth line is its roundel, not a company: its trains are not on the board');
     assert.deepStrictEqual(pad.alsoHere, ['elizabeth-line', 'tube'], 'the Tube next door joins the twins; never bus');
 });
 
@@ -887,12 +926,80 @@ test('transform: calling points span every portion of a splitting train, never t
         'a wholly cancelled train keeps its stops, so it shows only on the boards it was meant for');
 });
 
-test('transform: Elizabeth line trains stay on the board, hinted; platforms blank when not available', () => {
+test('transform: Elizabeth line trains are left off the board (2027-01-01); platforms blank when not available', () => {
     const out = transformBoard(board('pad'), '9100PADTON', c => CRS_INDEX[c]);
     const preds = out.lines['national-rail'].dirs.all.preds;
-    assert.strictEqual(preds.find(p => p.operatorCode === 'XR')?.lineHint, 'elizabeth-line');
+    assert.ok(board('pad').trainServices!.some((s: any) => s.operatorCode === 'XR'), 'the fixture has one');
+    assert.deepStrictEqual(preds.map(p => p.operatorCode), ['GW', 'GW'], 'only GWR left');
+    assert.ok(preds.every(p => p.lineHint === undefined), 'no line hint is sent any more');
     assert.ok(preds.every(p => p.platform === ''));
     assert.deepStrictEqual(out.messages, [{ text: 'Trains to Heathrow may be delayed. Check before you travel.' }]);
+});
+
+/** One LDBWS service for the TfL-train tests: [code]'s train to Reading at [std], with its stops unless [bare]. */
+const svcTo = (id: string, code: string, std: string, bare = false): any => ({
+    serviceID: id, std, etd: 'On time', operator: code, operatorCode: code, platform: '1',
+    destination: [{ locationName: 'Reading', crs: 'RDG' }],
+    ...(bare ? {} : { subsequentCallingPoints: [{ callingPoint: [{ locationName: 'Reading', crs: 'RDG', st: '09:59', et: 'On time' }] }] }),
+});
+
+test('transform: TfL\'s own trains, and buses replacing them, are left off a rail board (2027-01-01)', () => {
+    const b: any = {
+        generatedAt: '2026-12-12T07:31:00+00:00', locationName: 'Ealing Broadway',
+        trainServices: [svcTo('GW1', 'GW', '07:40'), svcTo('XR1', 'XR', '07:41'), svcTo('LO1', 'LO', '07:42'), svcTo('LT1', 'LT', '07:43'), svcTo('lo2', 'lo', '07:44')],
+        busServices: [{ ...svcTo('XRB', 'XR', '07:45'), platform: undefined }, { ...svcTo('GWB', 'GW', '07:46'), platform: undefined }],
+        nrccMessages: [{ Value: 'Elizabeth line trains are delayed.' }],
+    };
+    const out = transformBoard(b, '9100EALINGB', c => CRS_INDEX[c]);
+    const preds = out.lines['national-rail'].dirs.all.preds;
+    assert.deepStrictEqual(preds.map(p => p.serviceId), ['GW1', 'GWB'], 'GWR\'s train and bus only; any case of code');
+    assert.strictEqual(preds[1].serviceType, 'bus');
+    assert.deepStrictEqual(out.messages, [{ text: 'Elizabeth line trains are delayed.' }], 'the station\'s notices are kept as sent');
+    // A board of TfL trains only: empty, never an error, notices kept.
+    const tflOnly = transformBoard({ ...b, trainServices: [svcTo('XR1', 'XR', '07:41')], busServices: [] }, '9100EALINGB', c => CRS_INDEX[c]);
+    assert.deepStrictEqual(tflOnly.lines['national-rail'].dirs.all.preds, []);
+    assert.strictEqual(tflOnly.messages?.length, 1);
+});
+
+test('rail board: a full board shared with TfL gets the longer list, and no stops are asked for TfL trains (2027-01-01)', async () => {
+    RailStationService.replaceAll(Object.entries(CRS_INDEX).map(([crs, id]) => station({ id: id as string, crs, shortName: crs })));
+    const saved = process.env.NATIONALRAIL_LIVE_API_KEY;
+    process.env.NATIONALRAIL_LIVE_API_KEY = 'test-key';
+    try {
+        // Ten trains over 90 minutes, half of them the Elizabeth line: not busy
+        // by the clock, so before this only the ten were fetched and the board
+        // showed five trains.
+        const std = (i: number) => `${String(7 + Math.floor((40 + 10 * i) / 60)).padStart(2, '0')}:${String((40 + 10 * i) % 60).padStart(2, '0')}`;
+        const ten = Array.from({ length: 10 }, (_, i) => svcTo(`S${i}`, i % 2 ? 'XR' : 'GW', std(i)));
+        const gen = '2026-12-12T07:31:00+00:00';
+        const urls: string[] = [];
+        const out = await RailBoardService.fetchWith('9100EALINGB', 'EAL', async url => {
+            urls.push(url);
+            if (url.includes('/GetDepartureBoard/')) {
+                // The plain board: the same ten without stops, then two later trains.
+                return { status: 200, data: { generatedAt: gen, trainServices: [...ten.map(t => ({ ...t, subsequentCallingPoints: undefined })), svcTo('XRL', 'XR', '09:15', true), svcTo('GWL', 'GW', '09:20', true)] } };
+            }
+            if (url.includes('timeOffset=')) return { status: 200, data: { generatedAt: gen, trainServices: [svcTo('GWL', 'GW', '09:20')] } };
+            return { status: 200, data: { generatedAt: gen, trainServices: ten } };
+        });
+        assert.ok(urls.some(u => u.includes('/GetDepartureBoard/EAL?numRows=40')), 'the plain board was fetched');
+        const offsets = urls.filter(u => u.includes('timeOffset=')).map(u => Number(/timeOffset=(\d+)/.exec(u)![1]));
+        assert.deepStrictEqual(offsets, [110], 'one lookup, for GWR\'s 09:20, none for the Elizabeth line\'s 09:15 (105)');
+        const preds = (out as any).lines['national-rail'].dirs.all.preds;
+        assert.deepStrictEqual(preds.map((p: any) => p.serviceId), ['S0', 'S2', 'S4', 'S6', 'S8', 'GWL'], 'GWR only, with the later one');
+        assert.ok(preds.find((p: any) => p.serviceId === 'GWL').stops?.length, 'its stops came from the lookup');
+
+        // The same board with no TfL train: one call, as before.
+        const calls: string[] = [];
+        await RailBoardService.fetchWith('9100EALINGB', 'EAL', async url => {
+            calls.push(url);
+            return { status: 200, data: { generatedAt: gen, trainServices: ten.map(t => ({ ...t, operatorCode: 'GW' })) } };
+        });
+        assert.strictEqual(calls.length, 1, 'a board without TfL trains costs what it did');
+    } finally {
+        if (saved !== undefined) process.env.NATIONALRAIL_LIVE_API_KEY = saved; else delete process.env.NATIONALRAIL_LIVE_API_KEY;
+        RailStationService.replaceAll(FIXTURE);
+    }
 });
 
 test('transform: a platform still to be confirmed is no platform', () => {
@@ -1450,6 +1557,11 @@ test('companies and destinations routes: answered from the copy, never a Nationa
         const none: any = res(); none.set = () => none;
         await StationController.getStationOperators({ params: { naptanId: '9100KNGX' } } as any, none);
         assert.deepStrictEqual(none.body, { id: '9100KNGX', operators: [] }, 'no record: none, not an error');
+        // A station TfL's trains share: only the companies its board shows (2027-01-01).
+        RailDataReplica.docs.railStationOperators.set('9100PADTON', { ops: { GW: 1, HX: 1, XR: 1 } });
+        const pad: any = res(); pad.set = () => pad;
+        await StationController.getStationOperators({ params: { naptanId: '9100PADTON' } } as any, pad);
+        assert.deepStrictEqual([...pad.body.operators].sort(), ['GW', 'HX'], 'not the Elizabeth line: its trains are not on the board');
         assert.strictEqual(fetched, 0, 'no board fetched');
     } finally {
         (RailBoardService as any).board = origBoard;

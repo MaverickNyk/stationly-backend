@@ -1,5 +1,6 @@
 import { RailStation, RAIL_DIRECTION, RAIL_LINE, RAIL_MODE, RAIL_TINT } from '../models/railStation';
 import { RailStationService, haversineMeters, railNearbyLimit, railNearbyRadiusM } from './railStationService';
+import { withoutTflRun } from './nationalRail/tflRunTrains';
 
 /**
  * The selection steps (search, nearby, resolve, line, direction) for
@@ -14,8 +15,16 @@ import { RailStationService, haversineMeters, railNearbyLimit, railNearbyRadiusM
  */
 export type TwinModes = (tflId: string) => string[];
 
-/** TfL's own train companies, by code, and the TfL mode each one is. */
-const TFL_RAIL_MODES: Record<string, 'elizabeth-line' | 'overground'> = { XR: 'elizabeth-line', LO: 'overground' };
+/** A TfL mode whose trains are also in the National Rail timetable. */
+export type TflRailMode = 'elizabeth-line' | 'overground' | 'tube';
+
+/**
+ * TfL's own train companies, by code, and the TfL mode each one is. London
+ * Underground (LT) is there because Tube trains on Network Rail track are in
+ * the timetable: the District line at Gunnersbury and Kew Gardens, the
+ * Bakerloo line from Queens Park to Kenton (owner, 2026-12-31).
+ */
+const TFL_RAIL_MODES: Record<string, TflRailMode> = { XR: 'elizabeth-line', LO: 'overground', LT: 'tube' };
 
 /** TfL modes worth naming in "Also here". Bus is never a twin of a rail station. */
 const ALSO_HERE_MODES = new Set(['elizabeth-line', 'overground', 'tube', 'dlr', 'tram']);
@@ -48,6 +57,8 @@ export type ModesNear = (s: RailStation) => string[];
 export interface RowExtras {
     operatorsOf?: OperatorsOf;
     modesNear?: ModesNear;
+    /** TfL modes at a twin's whole TfL station ([NationalRailSelection.onlyTflModes]). */
+    groupModes?: TwinModes;
 }
 
 export interface RailOption {
@@ -142,24 +153,34 @@ export class NationalRailSelection {
      */
     static tflOnlyOf(s: RailStation, operators: string[], twinModes: TwinModes): RailStation['tflOnly'] {
         const modes = this.onlyTflModes(s, operators, twinModes);
-        return modes?.length === 1 ? modes[0] : null;
+        // The app's card names the Elizabeth line or the Overground only.
+        const one = modes?.length === 1 ? modes[0] : null;
+        return one === 'tube' ? null : one;
     }
 
     /**
      * The TfL modes of a station whose only trains are TfL's own (Elizabeth
-     * line, Overground or both: Whitechapel), when the station's own TfL twins
-     * have every one of them, so each train is on a TfL board to add instead.
-     * Null when any other company calls or its companies are not known yet.
+     * line, Overground, Tube, or more than one: Whitechapel, Gunnersbury),
+     * when the station's own TfL twins have every one of them, so each train
+     * is on a TfL board to add instead. Null when any other company calls or
+     * its companies are not known yet.
+     *
+     * A twin is TfL's rail stop (910G…), which holds the Overground and the
+     * Elizabeth line but not the Tube: Gunnersbury's District line is its own
+     * stop in the same TfL station. So a mode the twins lack is looked for at
+     * the twins' whole TfL station, [groupModes], when given.
      */
-    static onlyTflModes(s: RailStation, operators: string[], twinModes: TwinModes): Array<'elizabeth-line' | 'overground'> | null {
+    static onlyTflModes(s: RailStation, operators: string[], twinModes: TwinModes, groupModes?: TwinModes): TflRailMode[] | null {
         if (operators.length === 0) return null;
-        const modes = new Set<'elizabeth-line' | 'overground'>();
+        const modes = new Set<TflRailMode>();
         for (const code of operators) {
             const mode = TFL_RAIL_MODES[code.toUpperCase()];
             if (!mode) return null;
             modes.add(mode);
         }
-        const twin = new Set((s.tflTwinIds ?? []).flatMap(id => twinModes(id)));
+        const ids = s.tflTwinIds ?? [];
+        const twin = new Set(ids.flatMap(id => twinModes(id)));
+        if (groupModes && ![...modes].every(m => twin.has(m))) for (const id of ids) for (const m of groupModes(id)) twin.add(m);
         return [...modes].every(m => twin.has(m)) ? [...modes].sort() : null;
     }
 
@@ -168,7 +189,7 @@ export class NationalRailSelection {
 
     /** Whether picking a station leaves [s] to its TfL boards ([onlyTflModes]), from the companies in [extras]. */
     private static leftToTfl(s: RailStation, twinModes: TwinModes, extras: RowExtras): boolean {
-        return !!s.tflOnly || (!!extras.operatorsOf && this.onlyTflModes(s, extras.operatorsOf(s.id), twinModes) !== null);
+        return !!s.tflOnly || (!!extras.operatorsOf && this.onlyTflModes(s, extras.operatorsOf(s.id), twinModes, extras.groupModes) !== null);
     }
 
     static badges(s: RailStation): string[] {
@@ -242,7 +263,9 @@ export class NationalRailSelection {
                 id: st.id, name: st.shortName || st.name, weight, crs: st.crs,
                 distance: meters === null ? null : formatDistance(meters),
                 distanceMeters: meters === null ? null : Math.round(meters),
-                alsoHere, badges, operators,
+                // Shown: the companies on its board, not TfL's own (tflRunTrains.ts).
+                // Ranked above with them, as their roundels would count anyway.
+                alsoHere, badges, operators: withoutTflRun(operators),
                 score: size + 3 * weight,
             });
         }
@@ -266,7 +289,9 @@ export class NationalRailSelection {
             crs: s.crs,
             alsoHere: this.alsoHere(s, twinModes, extras.modesNear),
             badges: this.badges(s),
-            operators: extras.operatorsOf?.(s.id) ?? [],
+            // The companies whose trains its board shows: TfL's own are on TfL's
+            // boards (tflRunTrains.ts); their roundels are in alsoHere.
+            operators: withoutTflRun(extras.operatorsOf?.(s.id) ?? []),
             tflOnly: s.tflOnly ?? null,
             ...(s.distance !== undefined ? { distance: formatDistance(s.distance) } : {}),
         };
@@ -286,15 +311,15 @@ export class NationalRailSelection {
             const sizeOf = (st: RailStation) => this.junctionSize(
                 extras.operatorsOf?.(st.id) ?? [], this.alsoHere(st, twinModes, extras.modesNear),
                 this.badges(st), extras.reachSizeOf?.(st.id), st.crs);
-            // Picking a station: not one only TfL's own trains call at (the TfL
-            // board is the one to add), left out before the limit of 50 so a
-            // broad London search ("park", "road") still fills it with rail
-            // stations (PR #215 review). Destinations keep them.
-            const found = from
-                ? RailStationService.search(key, lat, lon, this.SEARCH_LIMIT, sizeOf)
-                : RailStationService.search(key, lat, lon, Number.MAX_SAFE_INTEGER, sizeOf)
-                    .filter(s => !this.leftToTfl(s, twinModes, extras))
-                    .slice(0, this.SEARCH_LIMIT);
+            // Not a station only TfL's own trains call at, left out before the
+            // limit of 50 so a broad London search ("park", "road") still fills
+            // it with rail stations (PR #215 review). Picking a station: the TfL
+            // board is the one to add. Picking where you are going too, since
+            // 2027-01-01: rail boards show no TfL train (tflRunTrains.ts), so no
+            // train on the board would call there.
+            const found = RailStationService.search(key, lat, lon, Number.MAX_SAFE_INTEGER, sizeOf)
+                .filter(s => !this.leftToTfl(s, twinModes, extras))
+                .slice(0, this.SEARCH_LIMIT);
             return found.map(s => this.toOption(s, twinModes, extras));
         }
         if (Number.isFinite(lat) && Number.isFinite(lon)) {
