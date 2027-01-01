@@ -65,6 +65,9 @@ decisions behind it. Exact shapes are in `docs/national-rail/CONTRACT.md`.
 - **Shared with TfL:** a full board (ten rows) with any TfL train takes the
   busy path (plain board, stop lookups), because the transform leaves those
   rows out and ten could be five. Busy and quiet are still judged on every row.
+  The plain board is 40 rows, TfL's among them: two hours at Abbey Wood, less
+  at a big station at the peak. A quiet board fills up from the two hours
+  after with its own trains only (`addLater`; PR #219 review).
 - **429s:** a refusal naming the gateway's spike arrest is retried once after
   2 to 3 s (it refuses every consumer at once at busy moments, staging
   2026-12-23). Any other 429 is not retried. Syncer twin:
@@ -203,7 +206,7 @@ decisions behind it. Exact shapes are in `docs/national-rail/CONTRACT.md`.
 | File | What and why |
 |---|---|
 | `../nationalRailGate.ts` | Version floor per platform (`NATIONALRAIL_MIN_VERSION_*`), set above any build until the rail build ships, because the flag is per platform not per version and an old build would draw cancellations as countdowns. Strips rail from old builds' profiles and keeps it on save (`keepingRail`), so an old phone never deletes a station added on a new one. |
-| `../nationalRailSelection.ts` | Search, nearby, resolve, line and direction for `mode=national-rail`, as pure functions; no Firestore; airport and ferry marks by station code; "Also here" TfL modes (never bus). Stations only TfL's own trains call at (`onlyTflModes`: companies all `XR`/`LO`, a twin in each mode) are left out of picking a station, kept as destinations; `tflOnly` not sent until the app's card is fixed (CONTRACT §3.2a, 2026-12-31). |
+| `../nationalRailSelection.ts` | Search, nearby, resolve, line and direction for `mode=national-rail`, as pure functions; no Firestore; airport and ferry marks by station code; "Also here" TfL modes (never bus). Stations only TfL's own trains call at (`onlyTflModes`: companies all `XR`/`LO`/`LT`, TfL has each mode at the station) are left out of picking a station, of destination search and of suggestions (since 2027-01-01, as rail boards leave TfL's trains out); `tflOnly` not sent until the app's card is fixed (CONTRACT §3.2a, 2026-12-31). |
 | `../railStationService.ts` | In-memory station index (filled by DataCacheService); nearby 30 miles, 50 at most (owner, 2026-12-21; was 20); the compact `rail-index` rows, leaving out the TfL-only stations the controller's memo names (`RailIndexTwins.tflOnly`). |
 | `../railStationBuilder.ts` | Builds station docs from `stations.json`: one doc per CRS code, other NaPTAN entries as `memberIds` (Clapham Junction has five). |
 | `../railBannerService.ts` | The banner's served values: defaults, env overrides, the live Firestore document from the admin page, validation (every edit needs a reason). Shown to everyone on every visit until April 2027 (owner, 2026-12-21), not a one-time card. |

@@ -145,7 +145,7 @@ or Overground only, 10 more with the Tube).
   Walthamstow Central from Liverpool Street was an Overground train on the
   rail board.) The reach record (§3.7) has none of them either;
 - still served everywhere else by id (resolve, boards, the website), and
-  still found under their TfL mode (Overground, Elizabeth line).
+  still found under their TfL mode (Overground, Elizabeth line, Tube).
 
 **`tflOnly` is not sent.** The app's card for it ("Only Overground trains
 call here", "Add as an Overground board") opens at the top of the station
@@ -239,10 +239,14 @@ settings. From the timetable, as operators are, not the board of the moment.
 - `top` (reworked 2026-12-25 after a product and design review; owner: "show
   the popular big junction ones first, be smart about it"): up to 20
   suggestions, best first. The pool is the 30 places the most trains go, each
-  at least 0.05 of the busiest (`NationalRailSelection.suggestionPool`).
+  at least 0.05 of the busiest (`NationalRailSelection.suggestionPool`),
+  leaving out stations only TfL's own trains call at (§3.2a), as destination
+  search does. After a timetable load none is in the pool anyway; this keeps
+  `top` right before one (PR #219 review).
   Each is scored `size + 3 x weight`, where `size` (`junctionSize`) is a
   point for each operator after the first (at most 3; an Elizabeth line or
-  Overground roundel counts as that operator, never twice), 1 or 2 when the
+  Overground roundel counts as that operator, never twice; `LT` is not
+  counted as an operator where the Tube roundel already is), 1 or 2 when the
   station's own trains reach 75 or 150 places (its own `to`,
   `RailStationReach.sizeOf`, from memory), 1 for the Tube, the DLR or a tram,
   1 for an airport or ferry port. Frequency is about a third of the score, so
@@ -310,7 +314,7 @@ A rail board (`9100…`) shows no train run by TfL: `LO` (London Overground),
 `XR` (Elizabeth line) or `LT` (London Underground on Network Rail track), nor
 a bus replacing one. National Rail's feed lists them at 56 stations that share
 a platform with them (Abbey Wood, Clapham Junction, Ealing Broadway,
-Farringdon, Richmond, Wimbledon, Harrow & Wealdstone…). They have their own
+Farringdon, Richmond, Harrow & Wealdstone…). They have their own
 modes in Stationly, on TfL's boards at TfL's own ids (`910G…`, `940G…`), so a
 rail board listing them said the same trains twice and differently.
 
@@ -326,9 +330,13 @@ rail board listing them said the same trains twice and differently.
 - **Fetching:** busy and quiet are still judged on every row the feed sends,
   TfL's included, because they say how much of the two hours one answer
   covers. A full board (ten rows) holding any TfL train also gets the plain
-  board, as a busy one does, so a shared station still shows two hours of its
-  own trains (Abbey Wood's ten were five). No stops are looked up for a TfL
-  train. A board without TfL trains costs what it did.
+  board, as a busy one does (Abbey Wood's ten were five of its own). The
+  plain board is 40 rows, TfL's among them: two hours at a station like Abbey
+  Wood, less at a big one at the peak (Clapham Junction, Stratford), the same
+  limit as every busy board. A quiet board (fewer than ten) filling up from
+  the two hours after counts only its own trains and takes none of TfL's. No
+  stops are looked up for a TfL train. A board without TfL trains costs what
+  it did.
 - **Empty boards:** at Ealing Broadway most trains are the Elizabeth line's;
   when none of the rest runs (late evening, engineering work) the board is
   empty, with National Rail's notices, as any empty board, and checked as one

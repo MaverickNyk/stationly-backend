@@ -473,14 +473,25 @@ company's (timetable 2026-12-22): 35 with the Overground (Clapham Junction,
 Crystal Palace, Barking, Cheshunt, Bushey, Watford Junction, Euston...), 23
 with the Elizabeth line (Paddington, Ealing Broadway, Reading, Abbey Wood,
 Farringdon, Stratford, Liverpool Street, Shenfield, Burnham...), 5 with the
-Tube (Richmond, Wimbledon, Harrow & Wealdstone, Elephant & Castle, Upminster).
+Tube (Richmond, Harrow & Wealdstone, Wembley Central, Elephant & Castle,
+Upminster). Wimbledon is not one: National Rail lists only South Western
+Railway and Thameslink there; its District line and trams are TfL's feed.
 Their boards lose those rows; every other rail board is exactly as before.
 
 **Calls to National Rail.** A board with no TfL train costs what it did. A
 full board with some costs one more call (the plain board) and up to three
 stop lookups a cycle, as a busy board. Abbey Wood's ten detailed rows were
 about five Southeastern and Thameslink trains; now it shows two hours of
-them (16 on 1 January evening). Only stations someone watches are polled, so
+them (16 on 1 January evening). The plain board is 40 rows, TfL's among
+them, so at a big shared station at the peak (Clapham Junction, Stratford)
+it covers less than two hours, as every busy board does. Raising it
+(LDBWS allows 150) would be one setting in each repo (backend `numRows=40` in
+`railBoardService.ts`, Syncer `MORE_ROWS`), but the backend looks up stops
+for every ten rows without them, so it costs calls; not done (PR #219
+review, left to the owner). A quiet board shared with TfL (fewer than ten
+rows, Ealing Broadway late in the evening) fills up from the two hours after
+with its own trains only: counting TfL's, six Elizabeth line trains left
+room for two more, and Elizabeth line trains took it (PR #219 review). Only stations someone watches are polled, so
 the extra is a handful of calls an hour.
 
 **Empty boards.** At Ealing Broadway nearly every train is the Elizabeth
@@ -512,7 +523,11 @@ app opening the board fetches it fresh past 2.5 minutes.
 2. Deploy the Syncer (the board rule for pushes and the live stream). Until
    it is deployed a push can still carry TfL rows, which the next REST fetch
    or push replaces; nothing breaks either way round.
-3. Load the destinations: `ops/rail-timetable.sh prod`. It loads the data file
+3. Load the destinations: `ops/rail-timetable.sh prod`. Until it runs, the
+   stored destinations still include places only TfL trains reach:
+   `GET /stations/reach/…` lists them in `to`, but search (`from=`) and the
+   suggestions (`top`) already leave them out, so nothing the app offers
+   leads to an empty board. It loads the data file
    staging was loaded with on 2027-01-01 (checked by SHA-256): 151
    destination records change, every change a removal; company lists do not
    change. Dry run first, then type `yes`.
@@ -557,14 +572,15 @@ South Kenton and Kenton (Bakerloo line). The full list is in
 
 **What stays a rail station:**
 - any station another company calls at, however rarely: Stratford, Liverpool
-  Street, Clapham Junction, Paddington (65 such stations have one of the two
-  lines plus another company), and Richmond, Wimbledon, Harrow & Wealdstone,
-  Wembley Central, Upminster and Elephant & Castle, which have Tube trains
-  plus another company;
+  Street, Clapham Junction, Paddington (55 such stations on the 2026-12-22
+  timetable have one of the two lines plus another company), and Richmond,
+  Harrow & Wealdstone, Wembley Central, Upminster and Elephant & Castle,
+  which have Tube trains plus another company (56 stations in all);
 - any station whose companies are not known yet: before a project's first
   timetable load nothing is hidden;
 - any station with no TfL twin in that mode, so nothing is left with no board
-  at all (none on staging: all 85 have their twin).
+  at all (none on staging: all 95 have their twin; the 10 with the Tube
+  have it at the twin's TfL station, checked 2027-01-01).
 
 **What users see:**
 
@@ -573,7 +589,7 @@ South Kenton and Kenton (Bakerloo line). The full list is in
 | National Rail station search and nearby | Not listed |
 | Home banner ("National Rail near you"), `/stations/rail-index` | Not listed |
 | "Where are you going?" (search with `from`) | Not listed since 2027-01-01: rail boards no longer show TfL's trains, so none would call there (next section) |
-| Overground and Elizabeth line search | Listed, as always |
+| Overground, Elizabeth line and Tube search | Listed, as always |
 | Boards by id, the website's `/trains/` pages | Unchanged |
 
 `tflOnly` is sent as null everywhere for now: the app's card for it opens at
@@ -592,8 +608,8 @@ pairs).
   `[]`; `searchKey=Stratford` → Stratford (London) first.
 - `GET /stations/search?mode=national-rail&searchKey=Walthamstow&from=9100LIVST`
   → no Walthamstow Central (not a destination since 2027-01-01).
-- `GET /stations/rail-index` → 2,526 stations on the 2026-12-22 timetable
-  (2,611 without this rule).
+- `GET /stations/rail-index` → 2,516 stations on the 2026-12-22 timetable
+  (2,611 without this rule; 2,526 before the Tube stations, 2026-12-31).
 - To see the effect on a phone straight away, clear the app's data: it keeps
   the station list for up to a week.
 

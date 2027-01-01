@@ -1002,6 +1002,47 @@ test('rail board: a full board shared with TfL gets the longer list, and no stop
     }
 });
 
+test('rail board: a quiet board shared with TfL fills up with its own trains, not TfL\'s (PR #219 review)', async () => {
+    RailStationService.replaceAll(Object.entries(CRS_INDEX).map(([crs, id]) => station({ id: id as string, crs, shortName: crs })));
+    const saved = process.env.NATIONALRAIL_LIVE_API_KEY;
+    process.env.NATIONALRAIL_LIVE_API_KEY = 'test-key';
+    try {
+        // Late evening: six Elizabeth line trains and two GWR in the two hours,
+        // fewer than ten, so the two hours after are asked for. Counted with
+        // TfL's, there was room for two, and two Elizabeth line trains took it.
+        const gen = '2026-12-12T21:31:00+00:00';
+        const now = [...['X1', 'X2', 'X3', 'X4', 'X5', 'X6'].map((id, i) => svcTo(id, 'XR', `21:${40 + i}`)), svcTo('G1', 'GW', '22:00'), svcTo('G2', 'GW', '22:30')];
+        const later = [svcTo('X7', 'XR', '23:35'), svcTo('X8', 'XR', '23:40'), svcTo('G3', 'GW', '23:45'), svcTo('G4', 'GW', '23:55'), svcTo('G5', 'GW', '00:05')];
+        const out = await RailBoardService.fetchWith('9100EALINGB', 'EAL', async url =>
+            ({ status: 200, data: { generatedAt: gen, trainServices: url.includes('timeOffset=') ? later : now } }));
+        const preds = (out as any).lines['national-rail'].dirs.all.preds;
+        assert.deepStrictEqual(preds.map((p: any) => p.serviceId), ['G1', 'G2', 'G3', 'G4', 'G5'], 'GWR only, the later three too');
+        assert.ok((out as any).coversUntil, 'every later train fitted, so it is known how far the board is complete');
+    } finally {
+        if (saved !== undefined) process.env.NATIONALRAIL_LIVE_API_KEY = saved; else delete process.env.NATIONALRAIL_LIVE_API_KEY;
+        RailStationService.replaceAll(FIXTURE);
+    }
+});
+
+test('rail board: a full board shared with TfL whose longer list fails says it is short (PR #219 review)', async () => {
+    RailStationService.replaceAll(Object.entries(CRS_INDEX).map(([crs, id]) => station({ id: id as string, crs, shortName: crs })));
+    const saved = process.env.NATIONALRAIL_LIVE_API_KEY;
+    process.env.NATIONALRAIL_LIVE_API_KEY = 'test-key';
+    try {
+        const std = (i: number) => `${String(7 + Math.floor((40 + 10 * i) / 60)).padStart(2, '0')}:${String((40 + 10 * i) % 60).padStart(2, '0')}`;
+        const ten = Array.from({ length: 10 }, (_, i) => svcTo(`S${i}`, i % 2 ? 'XR' : 'GW', std(i)));
+        const gen = '2026-12-12T07:31:00+00:00';
+        const out = await RailBoardService.fetchWith('9100EALINGB', 'EAL', async url =>
+            url.includes('/GetDepartureBoard/') ? { status: 503, data: {} } : { status: 200, data: { generatedAt: gen, trainServices: ten } });
+        const preds = (out as any).lines['national-rail'].dirs.all.preds;
+        assert.deepStrictEqual(preds.map((p: any) => p.serviceId), ['S0', 'S2', 'S4', 'S6', 'S8'], 'its own of the ten');
+        assert.strictEqual((out as any).trimmed, true, 'short, so the trains held after these are kept (withHeldTail)');
+    } finally {
+        if (saved !== undefined) process.env.NATIONALRAIL_LIVE_API_KEY = saved; else delete process.env.NATIONALRAIL_LIVE_API_KEY;
+        RailStationService.replaceAll(FIXTURE);
+    }
+});
+
 test('transform: a platform still to be confirmed is no platform', () => {
     for (const raw of ['TBC', 'tbc', ' TBA ', 'Unknown', '-', '', null, undefined]) assert.strictEqual(platformOf(raw), '', String(raw));
     for (const real of ['1', '12D', 'A', '0']) assert.strictEqual(platformOf(real), real);
@@ -1393,6 +1434,19 @@ test('suggestions: big stations to change at first, frequency still counts, dist
     assert.strictEqual(NationalRailSelection.suggestions(origin, weights, twinModes, {}, 1).length, 1, 'at most the limit');
 });
 
+test('suggestions: a station only TfL\'s own trains call at is not suggested (PR #219 review)', () => {
+    RailStationService.replaceAll(FIXTURE);
+    const origin = RailStationService.get('9100PADTON')!;
+    const weights = { '9100WOKING': 1, '9100WATFDJ': 0.4 };
+    // A stored record from before the 2027-01-01 timetable load still has it;
+    // Watford Junction with only the Overground, whose twin is an Overground stop.
+    const rows = NationalRailSelection.suggestions(origin, weights, twinModes, { operatorsOf: id => (id === '9100WATFDJ' ? ['LO'] : ['SW']) });
+    assert.deepStrictEqual(rows.map(r => r.id), ['9100WOKING']);
+    // Another company there too: suggested, as before.
+    const mixed = NationalRailSelection.suggestions(origin, weights, twinModes, { operatorsOf: id => (id === '9100WATFDJ' ? ['LO', 'LN'] : ['SW']) });
+    assert.ok(mixed.some(r => r.id === '9100WATFDJ'));
+});
+
 test('suggestions: junction size counts the Elizabeth line and the Overground once, caps at 3', () => {
     assert.strictEqual(NationalRailSelection.junctionSize(['XR'], ['elizabeth-line'], []), 0, 'one operator');
     assert.strictEqual(NationalRailSelection.junctionSize([], ['overground', 'elizabeth-line'], []), 1, 'two operators from roundels');
@@ -1402,6 +1456,9 @@ test('suggestions: junction size counts the Elizabeth line and the Overground on
     assert.strictEqual(NationalRailSelection.junctionSize([], [], [], 75), 1);
     assert.strictEqual(NationalRailSelection.junctionSize([], [], [], 150), 2);
     assert.strictEqual(NationalRailSelection.junctionSize([], ['dlr'], ['ferry']), 2);
+    // The Tube counts once: LT among the companies and its roundel (Richmond: SW, LO, LT). PR #219 review.
+    assert.strictEqual(NationalRailSelection.junctionSize(['SW', 'LO', 'LT'], ['overground', 'tube'], []), 2, 'SW and LO, plus the Tube once');
+    assert.strictEqual(NationalRailSelection.junctionSize(['SW', 'LT'], [], []), 1, 'no Tube roundel: LT still a company');
 });
 
 test('suggestions: the pool is the 30 most frequent, each at least 0.05, never the origin', () => {

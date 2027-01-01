@@ -13,8 +13,9 @@
  *    twin is `TflRunTrains.java`, same codes, in lockstep), buses replacing
  *    them too;
  *  - fetching: a full board holding them gets the longer list, so a shared
- *    station still shows two hours of its own trains (railBoardService.ts,
- *    the Syncer's LdbwsRestSource), and no call is spent on their stops;
+ *    station still shows up to forty trains, TfL's among them, before theirs
+ *    are left out (railBoardService.ts, the Syncer's LdbwsRestSource), and no
+ *    call is spent on their stops;
  *  - setup: their journeys add no destinations (railTimetable.ts), and the
  *    company lists the app is sent leave them out ([withoutTflRun]). They stay
  *    in the stored companies, because the rule that leaves a station whose

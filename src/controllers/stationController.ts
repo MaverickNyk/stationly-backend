@@ -341,6 +341,8 @@ export class StationController {
                 operatorsOf: id => RailStationOperators.of(id),
                 modesNear: (st: RailStation) => RailInterchangeIndex.get(tflStops).modesNear(st),
                 reachSizeOf: id => RailStationReach.sizeOf(id),
+                // Tube-only stations' Tube is at the twin's whole TfL station, as in search.
+                groupModes: twinGroupModes,
             });
             res.set('Cache-Control', 'private, max-age=600');
             return res.json({ id: station.id, crs: station.crs, ...reach, top });

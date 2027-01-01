@@ -120,8 +120,9 @@ Endpoints are in CONTRACT §3; code is `src/services/nationalRailSelection.ts`,
   marks; no line dot (owner).
 - **Twin stations:** `railInterchange.ts` pairs a rail station with TfL stops
   within `RAIL_TWIN_RADIUS_M` (500 m, cap 700) that share its name, for
-  roundels and banner cards. Stations where only London Overground or
-  Elizabeth line trains stop are left out of banner pairing.
+  roundels and banner cards. Stations where only London Overground,
+  Elizabeth line or London Underground trains stop are left out of banner
+  pairing (`hasOwnRailCompany`).
 - **Stations only TfL's own trains call at (2026-12-31, owner):** 95 stations
   whose companies are all Elizabeth line, Overground and/or London Underground
   (Hackney Central, Bond Street, Whitechapel, Gunnersbury...) are hidden from rail search, nearby and the
@@ -161,8 +162,9 @@ Endpoints are in CONTRACT §3; code is `src/services/nationalRailSelection.ts`,
   Network Rail track) and buses replacing them are left off rail boards, in
   both transforms (codes: backend `tflRunTrains.ts`, Syncer
   `TflRunTrains.java`, in lockstep). A full board holding them also gets the
-  plain board, so a shared station keeps two hours of its own trains; no stop
-  lookups for them. TfL boards are not touched: rail and TfL never share a
+  plain board (40 rows, TfL's among them: two hours at Abbey Wood, less at a
+  big station at the peak); a quiet board fills up with its own trains only;
+  no stop lookups for them. TfL boards are not touched: rail and TfL never share a
   station id (audited). CONTRACT §4.1, OPERATIONS "TfL trains on rail boards".
 - **No Firestore** anywhere on the live path.
 

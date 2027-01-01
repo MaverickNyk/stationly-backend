@@ -137,7 +137,12 @@ export class RailBoardService {
      *  - **Shared with TfL** (ten, some of them TfL's own: Abbey Wood, Ealing
      *    Broadway): the plain board and the stops too, as busy. The board shows
      *    National Rail trains only (tflRunTrains.ts), so its ten were as few as
-     *    five; with the plain board it still shows two hours of them.
+     *    five. The plain board is forty trains, TfL's among them: two hours at
+     *    a station like Abbey Wood, less at a big one at the peak (Clapham
+     *    Junction, Stratford), as for every busy board (PR #219 review).
+     *  - A quiet board shared with TfL counts only its own trains when it fills
+     *    up from the two hours after, and takes none of TfL's from them
+     *    ([addLater]).
      *
      * Busy and quiet are judged on every train LDBWS sends, TfL's included: they
      * say how much of the two hours the answer covers, which is what decides
@@ -284,9 +289,13 @@ export function fillStops(board: LdbwsBoard, answers: LdbwsBoard[]): void {
  */
 export function addLater(board: LdbwsBoard, later: LdbwsBoard): void {
     const here = new Set(services(board).map(s => s.serviceID).filter(Boolean));
+    // TfL's own trains are left off the board (tflRunTrains.ts): they neither
+    // take its room nor count in it. Counted, 6 Elizabeth line and 2 GWR trains
+    // late in the evening left room for 2, and Elizabeth line trains took it
+    // (PR #219 review). The Syncer's withLater, the same.
     const after = (from: LdbwsService[] | undefined) =>
-        (from ?? []).filter(s => minutesAhead(s, board) >= WINDOW_MIN && !(s.serviceID && here.has(s.serviceID)));
-    const room = () => Math.max(0, ROWS - services(board).length);
+        (from ?? []).filter(s => minutesAhead(s, board) >= WINDOW_MIN && !(s.serviceID && here.has(s.serviceID)) && !isTflRun(s.operatorCode));
+    const room = () => Math.max(0, ROWS - services(board).filter(s => !isTflRun(s.operatorCode)).length);
     const trains = after(later.trainServices), buses = after(later.busServices), ferries = after(later.ferryServices);
     // Cut short, here or by LDBWS: what follows the last train is not known.
     const all = trains.length + buses.length + ferries.length <= room() && services(later).length < ROWS;

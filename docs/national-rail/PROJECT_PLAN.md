@@ -1872,3 +1872,43 @@ version floor or `isRailId`, and no rail text reaches a TfL-only account.
   errors.
 - **Production (owner):** backend, then Syncer, then `ops/rail-timetable.sh
   prod` (the same data file, 151 writes). No app change.
+
+### 2027-01-01: review of the National Rail trains only change (PR #219, Syncer #98)
+
+- **Quiet boards shared with TfL** (P3, fixed): a board with fewer than ten
+  rows fills up from the two hours after; the room was counted with TfL's
+  trains and TfL's later trains could take it (Ealing Broadway late in the
+  evening: six Elizabeth line and two GWR trains left room for two, and two
+  Elizabeth line trains took it). Backend `addLater` and Syncer `withLater`
+  now count only the board's own trains and skip TfL's. Tests: backend "rail
+  board: a quiet board shared with TfL fills up with its own trains…", Syncer
+  `aQuietBoardSharedWithTflFillsUpWithItsOwnTrainsNotTfls` (both fail on the
+  old code).
+- **Longer list failing on a shared board** (P3, pinned): it takes the busy
+  board's path, so it is skipped, then published said to be short
+  (`trimmed`). Tests: backend "…whose longer list fails says it is short",
+  Syncer `aFullBoardSharedWithTflWhoseFullListFailsIsNotPublishedShort`.
+- **"Two hours of its own trains"** (P2, wording fixed): the plain board is
+  40 rows, TfL's among them, so at a big shared station at the peak it
+  covers less than two hours, as every busy board. Comments and CONTRACT §4.1,
+  OPERATIONS corrected. Raising it (LDBWS allows 150) is left to the owner:
+  the backend looks up stops for every ten rows without them, so more rows
+  cost calls.
+- **Suggestions before the timetable load** (fixed): `top` in
+  `/stations/reach` now leaves out stations only TfL trains call at, as
+  destination search does, so the order of the production steps no longer
+  matters for what the app offers. `to` still lists them until
+  `ops/rail-timetable.sh prod`; search already leaves them out. Test:
+  "suggestions: a station only TfL's own trains call at is not suggested".
+- **The Tube counted twice in ranking** (P3, pre-existing, fixed): `LT` among
+  the companies and the Tube roundel both counted in `junctionSize`
+  (Richmond, Harrow & Wealdstone). `LT` is dropped where the roundel counts.
+  Test in "suggestions: junction size…".
+- **Counts in the docs** (rechecked on the 2026-12-22 timetable): 56 stations
+  have TfL trains and another company's: 35 Overground, 23 Elizabeth line,
+  5 Tube (Richmond, Harrow & Wealdstone, Wembley Central, Elephant & Castle,
+  Upminster; not Wimbledon, where National Rail lists only South Western and
+  Thameslink); 55 have the Overground or the Elizabeth line plus another
+  company (the older "65" was out of date); 95 stations only TfL trains call
+  at, every one with its TfL twin (the 10 with the Tube at the twin's TfL
+  station); station list 2,516.

@@ -140,8 +140,9 @@ export class NationalRailSelection {
      * station, and so do stations with both (Whitechapel: one rail board shows
      * the two together) and stations whose companies are not known yet. Only
      * when one of the station's own TfL twins is in that mode, as the app looks
-     * the station up there by name. Destinations ("Where are you going?") keep
-     * these stations: a rail board elsewhere shows their trains.
+     * the station up there by name. Since 2027-01-01 destinations ("Where are
+     * you going?") leave them out too: rail boards no longer show TfL's trains
+     * (tflRunTrains.ts), so none calls there.
      *
      * Not sent as `tflOnly` yet: the app's card for it opens at the top of the
      * station list, out of sight when the list is scrolled, and the app cannot
@@ -225,6 +226,9 @@ export class NationalRailSelection {
         const ops = new Set(operators);
         if (alsoHere.includes('elizabeth-line')) ops.add('XR');
         if (alsoHere.includes('overground')) ops.add('LO');
+        // The Tube counts once, as the roundel below: LT among the companies
+        // as well counted it twice at Richmond and Harrow & Wealdstone (PR #219 review).
+        if (alsoHere.includes('tube')) ops.delete('LT');
         const reach = reachSize ?? 0;
         return Math.min(3, Math.max(0, ops.size - 1))
             + (reach >= 150 ? 2 : reach >= 75 ? 1 : 0)
@@ -253,6 +257,11 @@ export class NationalRailSelection {
         for (const id of this.suggestionPool(origin.id, weights)) {
             const st = RailStationService.get(id);
             if (!st || st.id === origin.id) continue;
+            // Only TfL's own trains call there, and rail boards leave them out:
+            // as destination search does. After a timetable load no destination
+            // is one; before it (the first deploy, until ops/rail-timetable.sh)
+            // the stored record still had them (PR #219 review).
+            if (this.leftToTfl(st, twinModes, extras)) continue;
             const weight = weights[id];
             const meters = hasCoords(origin) && hasCoords(st) ? haversineMeters(origin.lat!, origin.lon!, st.lat!, st.lon!) : null;
             const alsoHere = this.alsoHere(st, twinModes, extras.modesNear);
