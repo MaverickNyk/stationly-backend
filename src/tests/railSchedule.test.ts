@@ -56,8 +56,9 @@ function extract(): string[] {
         JSON.stringify({ JsonAssociationV1: { main_train_uid: 'T1', assoc_train_uid: 'T3', assoc_start_date: '2026-12-13T00:00:00Z', assoc_end_date: '2027-05-15T00:00:00Z', assoc_days: '1111111', category: 'VV', date_indicator: 'S', location: 'EDB2', CIF_stp_indicator: 'C' } }),
         schedule('T1', { calls: [loc('AAA', { dep: '2100' }), loc('BBB', { dep: '2130', arr: '2129' }), loc('EDB2'), loc('CCC', { arr: '0600' })] }),
         schedule('T2', { toc: 'CS', calls: [loc('EDB2'), loc('DDD', { dep: '0700', arr: '0659' }), loc('EEE', { arr: '0800' })] }),
-        // Paddington's Elizabeth line platforms, and Worcestershire Parkway's high level.
-        schedule('T4', { toc: 'XR', calls: [loc('PADX', { dep: '1000' }), loc('FFF', { arr: '1030' })] }),
+        // Paddington's Elizabeth line platform code (PADX), and Worcestershire Parkway's high level.
+        // A made-up Heathrow Express train there: an Elizabeth line one adds no destination since 2027-01-01 (railTimetable.ts).
+        schedule('T4', { toc: 'HX', calls: [loc('PADX', { dep: '1000' }), loc('FFF', { arr: '1030' })] }),
         schedule('T5', { toc: 'XC', calls: [loc('WORCPHL', { dep: '1100' }), loc('FFF', { arr: '1130' }), loc('NOTOURS', { arr: '1140' })] }),
         // Not what usually runs: a charter, a bus, freight, and a bus standing in for T6 on Sundays.
         schedule('X1', { toc: 'ZZ', calls: [loc('AAA', { dep: '1200' }), loc('FFF', { arr: '1300' })] }),

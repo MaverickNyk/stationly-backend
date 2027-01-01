@@ -12,6 +12,8 @@
  * Pure: no clock, no I/O. `generatedAt` from the board is the only "now".
  */
 
+import { isTflRun } from './tflRunTrains';
+
 export interface LdbwsLocation { locationName?: string; crs?: string; via?: string | null }
 export interface LdbwsCallingPoint {
     locationName?: string; crs?: string; st?: string; et?: string | null; at?: string | null;
@@ -67,6 +69,11 @@ export interface RailPredictionItem {
      */
     stops?: RailStop[];
     destinations?: Array<{ id: string; name: string }>;
+    /**
+     * Not sent since 2027-01-01: it marked an Elizabeth line or Overground
+     * train, and those are no longer on rail boards (tflRunTrains.ts). Kept in
+     * the type because apps in the stores still read it, as absent.
+     */
     lineHint?: 'elizabeth-line' | 'overground';
     circular?: true;
     serviceId?: string;
@@ -93,7 +100,6 @@ export interface RailStationPayload {
 
 export const RAIL_LINE_ID = 'national-rail';
 export const RAIL_DIRECTION_ID = 'all';
-const LINE_HINTS: Record<string, 'elizabeth-line' | 'overground'> = { XR: 'elizabeth-line', LO: 'overground' };
 const HOUR = 3600_000;
 
 /** CRS → our station id; undefined for anything we do not know (including `???`). */
@@ -107,9 +113,13 @@ export function transformBoard(board: LdbwsBoard, stationId: string, resolve: Cr
         (board.busServices ?? []).forEach(svc => services.push({ svc, type: 'bus' }));
         (board.ferryServices ?? []).forEach(svc => services.push({ svc, type: 'ferry' }));
     }
+    // National Rail trains only: TfL's own (Overground, Elizabeth line, Tube),
+    // and the buses replacing them, are on TfL's boards (tflRunTrains.ts).
+    // Lockstep with the Syncer's NationalRailBoardTransform.
+    const ours = services.filter(({ svc }) => !isTflRun(svc.operatorCode));
 
     const rows: Array<{ item: RailPredictionItem; sortMs: number }> = [];
-    for (const { svc, type } of services) {
+    for (const { svc, type } of ours) {
         const stdMs = generated !== null ? clockToEpoch(svc.std, generated) : null;
         if (stdMs === null) continue;                       // no usable time: nothing to show
         const item = transformService(svc, type, stdMs, generated!, stationId, resolve);
@@ -241,8 +251,6 @@ function transformService(svc: LdbwsService, type: 'train' | 'bus' | 'ferry', st
     if (callsAt.length) item.callsAt = callsAt;
     if (stops.length) item.stops = stops;
     if (resolvedDests.length > 1) item.destinations = resolvedDests.map(d => ({ id: d.id, name: d.name }));
-    const hint = svc.operatorCode ? LINE_HINTS[svc.operatorCode] : undefined;
-    if (hint) item.lineHint = hint;
     if (svc.isCircularRoute === true) item.circular = true;
     if (svc.serviceID) item.serviceId = svc.serviceID;
     return item;
